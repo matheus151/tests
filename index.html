@@ -859,6 +859,68 @@
             position: absolute; inset: 0; display: flex; align-items: center;
             justify-content: center; color: var(--text-dim); font-size: 0.85rem;
         }
+
+        /* ---------- Mini player (minimizar o vídeo) ----------
+           O vídeo NÃO sai do lugar na página (mover o iframe do YouTube recarregaria
+           o vídeo): só a caixa dele encolhe e vai para o canto, e a lista ganha a
+           tela toda. Vale em pé e deitado — no PC, com a janela larga, é o jeito de
+           ver a lista sem estreitar a janela. */
+        #btn-minimizar {
+            position: absolute; top: 8px; left: 8px; z-index: 60;
+            display: none; align-items: center; justify-content: center;
+            width: 34px; height: 34px; border-radius: 50%; padding: 0; cursor: pointer;
+            background: rgba(0,0,0,0.55); color: #fff; border: 1px solid rgba(255,255,255,0.22);
+            backdrop-filter: blur(8px);
+        }
+        #btn-minimizar svg, #mini-play svg {
+            width: 20px; height: 20px; fill: none; stroke: currentColor;
+            stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+        }
+        body:not(.sem-video):not(.player-mini) #btn-minimizar { display: flex; }
+        #mini-controles { display: none; }
+
+        body.player-mini #player-zone {
+            position: fixed !important; z-index: 150;
+            left: auto !important; top: auto !important;
+            right: 10px; bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+            width: min(46vw, 300px) !important; height: auto !important;
+            aspect-ratio: 16 / 9 !important; max-height: none !important;
+            padding: 0 !important; border: 0 !important; box-sizing: border-box !important;
+            flex: none !important; display: block !important;
+            border-radius: 12px; overflow: hidden;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+        }
+        body.player-mini #yt-container { inset: 0 !important; }
+        body.player-mini #mini-controles { display: block; position: absolute; inset: 0; z-index: 70; }
+        #mini-abrir {
+            position: absolute; inset: 0; width: 100%; height: 100%;
+            background: transparent; border: 0; padding: 0; cursor: pointer;
+        }
+        #mini-play {
+            position: absolute; right: 6px; bottom: 6px;
+            width: 32px; height: 32px; border-radius: 50%; padding: 0; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(0,0,0,0.65); color: #fff; border: 1px solid rgba(255,255,255,0.25);
+        }
+        /* Some tudo que é do vídeo grande; a lista e as abas aparecem — inclusive
+           com a tela deitada, onde normalmente elas ficam escondidas */
+        body.player-mini #subtitle-strip,
+        body.player-mini #subtitle-container,
+        body.player-mini #collapse-bar,
+        body.player-mini #resume-status,
+        body.player-mini #float-tools,
+        body.player-mini #barra-mostrar-video,
+        body.player-mini #unlock-yt-btn,
+        body.player-mini #gesture-layer { display: none !important; }
+        body.player-mini #panel { display: block !important; }
+        body.player-mini #tab-bar { display: flex !important; }
+        @media (orientation: portrait) {
+            body.player-mini:not(.panel-collapsed) #app-bar {
+                display: flex; align-items: center; gap: 10px; flex: 0 0 auto;
+                padding: calc(7px + var(--topo-seguro)) 14px 7px 14px;
+                background: var(--bg-color);
+            }
+        }
     </style>
 </head>
 <body>
@@ -895,6 +957,15 @@
         </div>
         <div id="gesture-layer"></div>
         <button id="unlock-yt-btn" onclick="toggleYtControls()">⚙️ YouTube</button>
+        <!-- Minimizar: o vídeo vira um mini player no canto e a lista ocupa a tela -->
+        <button id="btn-minimizar" onclick="entrarNoMini()" title="Minimizar o vídeo" aria-label="Minimizar o vídeo">
+            <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <!-- Só no mini player: tocar abre o vídeo de novo; o botão pausa/continua -->
+        <div id="mini-controles">
+            <button id="mini-abrir" onclick="sairDoMini()" aria-label="Abrir o vídeo"></button>
+            <button id="mini-play" onclick="togglePlay(); setTimeout(atualizarMiniPlay, 180)" aria-label="Pausar ou continuar"></button>
+        </div>
     </div>
 
     <!-- ============ LEGENDA (abaixo do vídeo em retrato, sobreposta em paisagem) ============ -->
@@ -1214,12 +1285,12 @@
                     Todo termo salvo com <b>💾</b> na tradução vira um <b>card novo</b> na aba
                     <b>Cards</b>, com o termo como frase principal. O vocabulário que você já
                     tinha salvo aqui foi todo enviado para lá.<br><br>
-                    A aba <b>Cards</b> abre o mesmo app de sempre
+                    <span id="dica-cards-aparelho">A aba <b>Cards</b> abre o mesmo app de sempre
                     (<i>matheus151.github.io/Learning-english</i>). Se os cards que aparecerem
                     ali forem diferentes dos do atalho separado na tela de início, é porque o
                     iPhone guarda cada atalho num espaço próprio: no atalho antigo faça
                     <b>Ajustes → Backup → Compartilhar</b> e, aqui na aba Cards, use
-                    <b>Ajustes → Backup → Importar → Juntar com os atuais</b>. Uma vez só.
+                    <b>Ajustes → Backup → Importar → Juntar com os atuais</b>. Uma vez só.</span>
                 </div>
                 <div class="hint" id="vocab-count" style="margin-top:8px"></div>
                 <button class="btn btn-soft btn-wide" style="margin-top:8px" onclick="exportarParaCards()">
@@ -1234,6 +1305,29 @@
                     e o app de cards ainda não os recolheu. Baixe o arquivo acima e, na aba
                     <b>Cards</b>, vá em <b>Ajustes → Backup → Importar</b> e escolha
                     <b>Juntar com os atuais</b>.
+                </div>
+            </div>
+
+            <div class="section-title">Vocabulário no iPhone e no PC</div>
+            <div class="card">
+                <div class="hint" style="margin-top:0">
+                    Tudo o que você salva com <b>💾</b> num aparelho aparece no outro — e lá
+                    também vira card. A lista fica guardada num <b>Gist secreto</b> da sua
+                    conta do GitHub; os dois aparelhos só juntam o que falta, nunca apagam nada.
+                </div>
+                <label class="lbl" style="font-size:0.8rem; color:var(--text-dim); display:block; margin-top:10px">Chave do GitHub (a mesma no iPhone e no PC)</label>
+                <input type="password" id="sync-token-input" class="modern-input" style="width:100%; margin-top:6px"
+                       placeholder="ghp_... ou github_pat_..." autocomplete="off" autocapitalize="off" spellcheck="false">
+                <button class="btn btn-primary btn-wide" style="margin-top:8px" onclick="salvarChaveSync()">Salvar chave e sincronizar</button>
+                <button class="btn btn-soft btn-wide" style="margin-top:8px" onclick="sincronizarVocabulario('botao')">🔄 Sincronizar agora</button>
+                <div class="hint" id="sync-status"></div>
+                <div class="hint">
+                    <b>Como criar a chave (uma vez só):</b> no GitHub, entre em
+                    <a href="https://github.com/settings/tokens/new?scopes=gist&description=Estudo%20-%20vocabulario" target="_blank">github.com/settings/tokens/new</a>,
+                    deixe marcado <b>só</b> o item <b>gist</b>, escolha a validade e toque em
+                    <i>Generate token</i>. Copie a chave e cole aqui — e cole a <b>mesma</b> no
+                    outro aparelho. Ela só dá acesso aos seus Gists e fica guardada só neste
+                    aparelho. Campo vazio + Salvar desliga a sincronia.
                 </div>
             </div>
 
@@ -1435,6 +1529,38 @@
             if(!document.body.classList.contains('busca-ampla')) return;
             document.body.classList.remove('busca-ampla');
             posicionarLegenda();   // o player voltou: a legenda se reajusta a ele
+        }
+
+        // ===================== MINI PLAYER =====================
+        // Minimizar: o vídeo encolhe para o canto (continua tocando) e a lista de
+        // vídeos fica com a tela toda. Tocar no mini player traz o vídeo de volta.
+        const ICONE_PAUSA = '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>';
+        const ICONE_PLAY = '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg>';
+        function entrarNoMini() {
+            if(document.body.classList.contains('sem-video')) return;
+            if(panelCollapsed) { panelCollapsed = false; applyPanelState(); }   // modo foco esconde a lista
+            document.body.classList.add('player-mini');
+            atualizarMiniPlay();
+        }
+        function sairDoMini() {
+            if(!document.body.classList.contains('player-mini')) return;
+            document.body.classList.remove('player-mini');
+            // Na aba Cards o player fica escondido: abrir o vídeo leva para o Início
+            if(document.body.classList.contains('aba-cards')) showTab('buscar');
+            sairDaBuscaAmpla();
+            posicionarLegenda();
+            agendarReconstrucao();   // a legenda volta a ter largura: refaz os blocos
+        }
+        function alternarMini() {
+            if(document.body.classList.contains('player-mini')) sairDoMini(); else entrarNoMini();
+        }
+        function atualizarMiniPlay() {
+            const b = document.getElementById('mini-play');
+            if(!b) return;
+            const tocando = isPlayingNow();
+            if(b.dataset.estado === (tocando ? 't' : 'p')) return;   // só mexe no DOM se mudou
+            b.dataset.estado = tocando ? 't' : 'p';
+            b.innerHTML = tocando ? ICONE_PAUSA : ICONE_PLAY;
         }
 
         // Tela inicial: sem vídeo aberto, a área de cima some e a busca ocupa tudo
@@ -1687,6 +1813,7 @@
             return false;
         }
         function updatePlayPauseIcon() {
+            atualizarMiniPlay();
             const b = document.getElementById('float-playpause');
             if(!b) return;
             const icone = isPlayingNow() ? '⏸️' : '▶️';
@@ -1700,6 +1827,7 @@
             const tocando = isPlayingNow();
             if(tocando === rolagemTravada) return;
             rolagemTravada = tocando;
+            atualizarMiniPlay();   // o ▶/⏸ do mini player acompanha
             document.body.classList.toggle('video-tocando', tocando);
             // Pausou: tradução à mostra. Voltou a tocar: borrada de novo (ou some,
             // com a opção desligada) — menos na legenda que foi repetida.
@@ -2066,6 +2194,182 @@
             renderCardsChips();
         });
 
+        // ============ VOCABULÁRIO SINCRONIZADO (iPhone ⇄ PC) ============
+        // iPhone e PC não enxergam o armazenamento um do outro, então o vocabulário
+        // fica também num Gist SECRETO da sua conta do GitHub. Cada aparelho junta
+        // a lista de lá com a daqui (nunca apaga nada) e devolve o que faltava.
+        // O que chega do outro aparelho entra no vocabulário E vira card, igual a
+        // um termo salvo aqui. A chave do GitHub só fica neste aparelho.
+        const SYNC_ARQUIVO = 'estudo-vocabulario.json';
+        const SYNC_DESCRICAO = 'Estudo — vocabulário sincronizado (iPhone e PC)';
+        const SYNC_INTERVALO_MS = 3 * 60 * 1000;     // de 3 em 3 minutos com o app aberto
+        let syncToken = '', syncGist = '';
+        try {
+            syncToken = localStorage.getItem('ejoy_sync_token') || '';
+            syncGist = localStorage.getItem('ejoy_sync_gist') || '';
+        } catch(e) {}
+        let syncRodando = false, syncDeNovo = false, syncTimer = null, syncUltima = 0;
+
+        const chaveVocab = t => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const deOndeSou = () => window.__desktopExtras ? 'pc' : 'iphone';
+
+        function ghCabecalhos(comCorpo) {
+            const h = {
+                'Authorization': 'Bearer ' + syncToken,
+                'Accept': 'application/vnd.github+json',
+                'X-GitHub-Api-Version': '2022-11-28'
+            };
+            if(comCorpo) h['Content-Type'] = 'application/json';
+            return h;
+        }
+        async function ghPedir(url, metodo, corpo) {
+            const r = await fetch(url, {
+                method: metodo || 'GET',
+                headers: ghCabecalhos(!!corpo),
+                body: corpo ? JSON.stringify(corpo) : undefined,
+                cache: 'no-store'
+            });
+            if(r.status === 401) throw new Error('o GitHub recusou a chave (confira se colou inteira)');
+            if(r.status === 403) throw new Error('a chave não tem permissão para Gists (ou o limite do GitHub foi atingido)');
+            if(r.status === 404) { const e = new Error('não encontrado'); e.status = 404; throw e; }
+            if(!r.ok) throw new Error('o GitHub respondeu ' + r.status);
+            return r.status === 204 ? null : r.json();
+        }
+        async function conteudoDoGist(g) {
+            const f = g && g.files && g.files[SYNC_ARQUIVO];
+            if(!f) return null;
+            try {
+                // Arquivo grande vem cortado na resposta: aí lê o arquivo inteiro
+                const texto = (f.truncated && f.raw_url) ? await (await fetch(f.raw_url, { cache: 'no-store' })).text() : f.content;
+                return JSON.parse(texto || 'null');
+            } catch(e) { return null; }
+        }
+        // Acha o Gist do app (o outro aparelho pode já ter criado) ou cria um novo
+        async function gistDoVocabulario() {
+            if(syncGist) {
+                try { return await ghPedir('https://api.github.com/gists/' + syncGist); }
+                catch(e) {
+                    if(e.status !== 404) throw e;
+                    syncGist = '';
+                    try { localStorage.removeItem('ejoy_sync_gist'); } catch(x) {}
+                }
+            }
+            for(let pagina = 1; pagina <= 5; pagina++) {
+                const lista = await ghPedir('https://api.github.com/gists?per_page=100&page=' + pagina);
+                const achado = (lista || []).find(g => g && g.files && g.files[SYNC_ARQUIVO]);
+                if(achado) {
+                    syncGist = achado.id;
+                    try { localStorage.setItem('ejoy_sync_gist', syncGist); } catch(x) {}
+                    return await ghPedir('https://api.github.com/gists/' + syncGist);
+                }
+                if(!lista || lista.length < 100) break;
+            }
+            const novo = await ghPedir('https://api.github.com/gists', 'POST', {
+                description: SYNC_DESCRICAO,
+                public: false,
+                files: { [SYNC_ARQUIVO]: { content: JSON.stringify({ app: 'player-estudo', v: 1, termos: [] }) } }
+            });
+            syncGist = novo.id;
+            try { localStorage.setItem('ejoy_sync_gist', syncGist); } catch(x) {}
+            return novo;
+        }
+
+        async function sincronizarVocabulario(motivo) {
+            if(!syncToken) { mostrarStatusSync(''); return; }
+            if(syncRodando) { syncDeNovo = true; return; }
+            syncRodando = true;
+            mostrarStatusSync('🔄 Sincronizando…');
+            try {
+                const g = await gistDoVocabulario();
+                const remoto = (await conteudoDoGist(g)) || {};
+                const termosRemotos = (Array.isArray(remoto.termos) ? remoto.termos : [])
+                    .filter(x => x && typeof x.t === 'string' && x.t.trim());
+                const temAqui = new Set(vocabList.map(chaveVocab));
+                const temLa = new Set(termosRemotos.map(x => chaveVocab(x.t)));
+
+                // 1) O que foi salvo no outro aparelho entra aqui — e vira card
+                const chegaram = [];
+                termosRemotos.forEach(x => {
+                    const k = chaveVocab(x.t);
+                    if(temAqui.has(k)) return;
+                    temAqui.add(k);
+                    chegaram.push(x.t.trim());
+                });
+                if(chegaram.length) {
+                    vocabList.push(...chegaram);
+                    try { localStorage.setItem('ejoy_vocab', JSON.stringify(vocabList)); } catch(e) {}
+                    enviarTermosParaCards(chegaram);
+                    updateVocabCount();
+                }
+
+                // 2) O que só existe aqui sobe para o outro aparelho
+                const faltamLa = vocabList.filter(t => !temLa.has(chaveVocab(t)));
+                // Repetidos lá (mesmo termo com outra caixa) também pedem uma regravação limpa
+                const repetidosLa = termosRemotos.length - temLa.size;
+                if(faltamLa.length || repetidosLa > 0) {
+                    const agora = Date.now();
+                    const vistos = new Set();
+                    const todos = termosRemotos.concat(faltamLa.map(t => ({ t, ts: agora, de: deOndeSou() })))
+                        .filter(x => { const k = chaveVocab(x.t); if(vistos.has(k)) return false; vistos.add(k); return true; });
+                    await ghPedir('https://api.github.com/gists/' + syncGist, 'PATCH', {
+                        files: { [SYNC_ARQUIVO]: { content: JSON.stringify({ app: 'player-estudo', v: 1, atualizado: agora, termos: todos }, null, 1) } }
+                    });
+                }
+                syncUltima = Date.now();
+                try { localStorage.setItem('ejoy_sync_quando', String(syncUltima)); } catch(e) {}
+                let msg = '✅ Sincronizado — ' + vocabList.length + ' termo(s) nos dois aparelhos';
+                if(chegaram.length) msg += ' · ' + chegaram.length + ' chegaram agora';
+                if(faltamLa.length) msg += ' · ' + faltamLa.length + ' enviados';
+                mostrarStatusSync(msg);
+            } catch(e) {
+                mostrarStatusSync('⚠️ Não sincronizou: ' + ((e && e.message) || 'falha de rede') + '. Tento de novo sozinho.');
+            } finally {
+                syncRodando = false;
+                if(syncDeNovo) { syncDeNovo = false; setTimeout(() => sincronizarVocabulario('fila'), 1500); }
+            }
+        }
+        // Salvou um termo: sobe logo (com um respiro, para juntar vários salvamentos)
+        function agendarSync() {
+            if(!syncToken) return;
+            clearTimeout(syncTimer);
+            syncTimer = setTimeout(() => sincronizarVocabulario('salvou'), 2000);
+        }
+        function mostrarStatusSync(msg) {
+            const el = document.getElementById('sync-status');
+            if(!el) return;
+            if(!syncToken) { el.textContent = 'Desligada — cole a chave do GitHub acima para ligar.'; return; }
+            if(msg) { el.textContent = msg; return; }
+            const q = parseInt(localStorage.getItem('ejoy_sync_quando') || '0', 10);
+            el.textContent = q ? ('Última sincronização: ' + new Date(q).toLocaleString('pt-BR')) : 'Ainda não sincronizou.';
+        }
+        const mascaraDaChave = t => '••••••••' + String(t || '').slice(-4);
+        function salvarChaveSync() {
+            const campo = document.getElementById('sync-token-input');
+            let v = (campo && campo.value || '').trim();
+            // Apertou Salvar sem mexer no campo: continua a mesma chave
+            if(syncToken && v === mascaraDaChave(syncToken)) v = syncToken;
+            syncToken = v;
+            try {
+                if(v) localStorage.setItem('ejoy_sync_token', v);
+                else { localStorage.removeItem('ejoy_sync_token'); localStorage.removeItem('ejoy_sync_gist'); syncGist = ''; }
+            } catch(e) {}
+            if(campo) campo.value = v ? mascaraDaChave(v) : '';
+            if(v) sincronizarVocabulario('chave nova');
+            else mostrarStatusSync('');
+        }
+        // Abrir o app, voltar para ele e de tempos em tempos: busca o que chegou.
+        // Os vigias ficam ligados mesmo sem chave: colar a chave depois já basta.
+        function iniciarSyncAutomatico() {
+            mostrarStatusSync('');
+            const campo = document.getElementById('sync-token-input');
+            if(campo && syncToken) campo.value = mascaraDaChave(syncToken);
+            if(syncToken) setTimeout(() => sincronizarVocabulario('abriu'), 2500);
+            setInterval(() => { if(syncToken && !document.hidden) sincronizarVocabulario('intervalo'); }, SYNC_INTERVALO_MS);
+            document.addEventListener('visibilitychange', () => {
+                if(syncToken && !document.hidden && Date.now() - syncUltima > 30000) sincronizarVocabulario('voltou');
+            });
+        }
+
         // ===================== VOCABULÁRIO =====================
         function updateVocabCount() {
             const el = document.getElementById('vocab-count');
@@ -2084,6 +2388,7 @@
                 localStorage.setItem('ejoy_vocab', JSON.stringify(vocabList));
                 // Vai junto para o app de cards: vira um card novo lá
                 const foi = enviarTermoParaCards(termo);
+                agendarSync();   // e para o outro aparelho (iPhone ⇄ PC), se a sincronia estiver ligada
                 btn.innerText = foi ? "✅ Salvo + card" : "✅ Salvo";
                 setTimeout(()=>btn.innerText = "💾 Salvar", 1500);
                 updateVocabCount();
@@ -3193,6 +3498,7 @@
 
         function loadYouTube(vid, title, thumb, savedSubs=null, canal=null) {
             sairDaBuscaAmpla();   // escolheu um vídeo: volta à visualização padrão
+            sairDoMini();         // escolheu outro vídeo no mini player: abre grande
             definirLegendas([]); subContent.innerHTML = "";
             playerType = 'youtube'; currentLocalFileName = "";
             atualizarVisibilidadeDoPlayer();   // escolheu um vídeo: a área do player volta
@@ -3307,6 +3613,7 @@
         document.getElementById('videoInput').onchange = e => {
             const f = e.target.files[0]; if(!f) return;
             sairDaBuscaAmpla();
+            sairDoMini();
             playerType = 'local';
             atualizarVisibilidadeDoPlayer();   // abriu um arquivo: a área do player volta
             ytContainer.style.display = 'none'; gestureLayer.style.display = 'none';
@@ -4165,6 +4472,8 @@
             const naLegenda = (alvo) => !!(alvo && alvo.closest && alvo.closest('#subtitle-container'));
 
             const ignorar = (alvo) => !!(alvo && alvo.closest && (
+                alvo.closest('#mini-controles') ||       // mini player: abrir / pausar
+                alvo.closest('#btn-minimizar') ||        // botão de minimizar
                 alvo.closest('#drag-handle') ||          // arrastar a caixa da legenda
                 alvo.closest('#translation-card') ||     // card de tradução
                 alvo.closest('#float-tools') ||          // botões flutuantes (arrasto)
@@ -5099,6 +5408,7 @@
             // Fora do caminho da abertura: a tela aparece primeiro.
             setTimeout(migrarVocabularioParaCards, 400);
             updateVocabCount();
+            iniciarSyncAutomatico();   // vocabulário iPhone ⇄ PC (só com a chave do GitHub)
             // Vídeo local: a proporção real só é conhecida depois dos metadados
             video.addEventListener('loadedmetadata', () => posicionarLegenda());
             // Girar / redimensionar muda a largura da linha: refaz os blocos

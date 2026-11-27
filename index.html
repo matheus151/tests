@@ -493,6 +493,16 @@
             box-decoration-break: clone; -webkit-box-decoration-break: clone;
         }
         .word.selected { background-color: var(--accent) !important; color: #000 !important; }
+        /* Trecho sendo falado agora: uma faixa clara e discreta atrás das palavras.
+           As palavras vizinhas se emendam numa faixa só (cantos retos no meio,
+           arredondados só nas pontas de cada linha). */
+        #subtitle-content .word.falando {
+            background-color: rgba(255,255,255,0.17);
+            border-radius: 0;
+            transition: background-color 0.15s ease;
+        }
+        #subtitle-content .word.falando-ini { border-top-left-radius: 5px; border-bottom-left-radius: 5px; }
+        #subtitle-content .word.falando-fim { border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
 
         /* O globo fica num canto da caixa, FORA do texto. Antes ele andava no fim
            da ultima linha e reservava ~30px dela: por causa disso uma legenda que
@@ -3956,7 +3966,10 @@
                 start: arr[0].t,
                 end: arr[arr.length - 1].fim,
                 text: arr.map(x => x.p).join(' '),
-                exato: arr[0].exato
+                exato: arr[0].exato,
+                // Tempo de cada palavra (na mesma ordem do texto) e de qual legenda
+                // original ela veio: é o que diz qual trecho está sendo falado agora
+                w: arr.map(x => ({ ci: x.ci, t: x.t, f: x.fim }))
             }));
             // Um bloco nunca invade o seguinte (senão o seguinte não aparece)
             for(let i = 0; i + 1 < blocos.length; i++) {
@@ -4225,9 +4238,54 @@
                 subContent.innerHTML = ""; lastRenderedText = "";
                 subStrip.classList.add('empty');
             }
+            destacarFalando(t, idx);
+        }
+
+        // ===================== TRECHO SENDO FALADO =====================
+        // Uma sombra leve sobre o pedaço da legenda que está sendo dito agora, só
+        // para você se situar. O pedaço é a legenda ORIGINAL que está tocando (a do
+        // YouTube vem em trechos curtos, de 3 a 8 palavras, com início exato). Se o
+        // trecho for longo (legenda feita por gente vem em frases inteiras), a
+        // sombra cobre uma janela de ~6 palavras que anda junto com a fala — ali o
+        // tempo de cada palavra é estimado pelas letras, então é aproximado.
+        const FALA_TRECHO_MAX = 7;      // acima disso, só a janela em volta da palavra atual
+        let falandoChave = '';
+        function destacarFalando(t, idx) {
+            const sub = idx >= 0 ? subtitles[idx] : null;
+            let faixa = null;
+            if(sub && Array.isArray(sub.w) && sub.w.length) {
+                const w = sub.w;
+                let j = -1;
+                for(let i = 0; i < w.length; i++) { if(t >= w[i].t && t < w[i].f) { j = i; break; } }
+                if(j >= 0) {
+                    const ci = w[j].ci;
+                    let a = j, b = j;
+                    while(a > 0 && w[a - 1].ci === ci) a--;
+                    while(b < w.length - 1 && w[b + 1].ci === ci) b++;
+                    if(b - a + 1 > FALA_TRECHO_MAX) { a = Math.max(a, j - 2); b = Math.min(b, j + 3); }
+                    faixa = [a, b];
+                }
+            }
+            const chave = faixa ? idx + ':' + faixa[0] + '-' + faixa[1] : '';
+            if(chave === falandoChave) return;          // nada mudou: não mexe no DOM
+            falandoChave = chave;
+            subContent.querySelectorAll('.word.falando').forEach(el =>
+                el.classList.remove('falando', 'falando-ini', 'falando-fim'));
+            if(!faixa) return;                          // silêncio entre as falas: sem sombra
+            const palavras = subContent.querySelectorAll('.word');
+            for(let i = faixa[0]; i <= faixa[1]; i++) {
+                const el = palavras[i];
+                if(!el) continue;
+                el.classList.add('falando');
+                // Pontas arredondadas só no começo e no fim de cada linha da faixa
+                const ant = palavras[i - 1], prox = palavras[i + 1];
+                if(i === faixa[0] || !ant || ant.parentNode !== el.parentNode) el.classList.add('falando-ini');
+                if(i === faixa[1] || !prox || prox.parentNode !== el.parentNode) el.classList.add('falando-fim');
+            }
         }
         function renderSubtitle(text) {
             subContent.innerHTML = "";
+            falandoChave = '';   // legenda nova na tela: o destaque é refeito do zero
             // /\s+/ + filtro: espaço duplo na fonte virava um <span> vazio e abria um buraco
             const palavras = String(text).split(/\s+/).filter(Boolean);
             const criar = (w, i) => {

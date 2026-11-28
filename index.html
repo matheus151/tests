@@ -356,7 +356,7 @@
            Os dois andam juntos: aparecem, somem e são arrastados como um só. */
         #float-tools {
             display: none; position: fixed; z-index: 190;
-            gap: 10px; align-items: center;
+            gap: 8px; align-items: center;
             touch-action: none; user-select: none; -webkit-user-select: none;
             cursor: grab;
         }
@@ -369,8 +369,8 @@
             box-shadow: 0 3px 10px rgba(0,0,0,0.4);
             display: flex; align-items: center; justify-content: center;
         }
-        /* O olho é desenhado (SVG), não emoji: fica nítido em qualquer tamanho */
-        #float-revelar svg {
+        /* Ícones desenhados (SVG), não emoji: nítidos em qualquer tamanho */
+        #float-tools button svg {
             width: 21px; height: 21px; display: block;
             fill: none; stroke: currentColor; stroke-width: 1.9;
             stroke-linecap: round; stroke-linejoin: round;
@@ -379,6 +379,13 @@
         /* cores distintas para não confundir um com o outro na hora do toque */
         #float-tools #float-playpause { background: #2c2c2e; border: 1px solid #4a4a4d; }
         #float-tools #float-revelar { background: var(--accent); color: #1a1500; }
+        #float-tools #float-playpause svg { fill: currentColor; stroke: none; }
+        #float-tools #float-repetir { background: #1f6f4a; }
+        /* Em paisagem e na tela cheia a legenda flutua acima de tudo (o JS põe o
+           z-index máximo nela). O bloco usa o mesmo valor e vem depois no HTML, então
+           fica por cima — senão ia para trás do borrão da legenda e perdia o toque */
+        @media (orientation: landscape) { #float-tools { z-index: 2147483647; } }
+        body.fs-active #float-tools { z-index: 2147483647; }
 
         /* Sincronia */
         .sync-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
@@ -493,16 +500,31 @@
             box-decoration-break: clone; -webkit-box-decoration-break: clone;
         }
         .word.selected { background-color: var(--accent) !important; color: #000 !important; }
-        /* Trecho sendo falado agora: uma faixa clara e discreta atrás das palavras.
-           As palavras vizinhas se emendam numa faixa só (cantos retos no meio,
-           arredondados só nas pontas de cada linha). */
-        #subtitle-content .word.falando {
-            background-color: rgba(255,255,255,0.17);
-            border-radius: 0;
-            transition: background-color 0.15s ease;
+        /* Trecho sendo falado agora: SUBLINHADO BRANCO (no lugar da antiga sombra),
+           na legenda em inglês e na tradução. As palavras vizinhas se emendam num
+           traço só, que passa também por baixo do espaço entre elas; na última
+           palavra de cada linha do trecho o traço para no fim da palavra (.w-txt),
+           sem invadir o espaço seguinte. Liga/desliga em Legenda > Aparência. */
+        /* O traço é um fundo de 2px na base de cada palavra (e não text-decoration):
+           assim ele é contínuo, sem falhas no espaço nem no recuo das palavras. */
+        #subtitle-content .word.falando,
+        #subtitle-trad .tw.falando,
+        #subtitle-content .word.falando-fim .w-txt,
+        #subtitle-trad .tw.falando-fim .w-txt {
+            background-image: linear-gradient(#fff, #fff);
+            background-repeat: no-repeat;
+            background-size: 100% 2px;
+            background-position: 0 100%;
+            border-radius: 0;          /* o .word tem canto arredondado: cortaria o traço */
         }
-        #subtitle-content .word.falando-ini { border-top-left-radius: 5px; border-bottom-left-radius: 5px; }
-        #subtitle-content .word.falando-fim { border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
+        /* Última palavra do trecho: o fundo da palavra cobre só o recuo da esquerda
+           (1px); o resto do traço vem do .w-txt, que acaba junto com a palavra */
+        #subtitle-content .word.falando-fim { background-size: 1px 2px; }
+        #subtitle-trad .tw.falando-fim { background-image: none; }
+        /* O pedaço interno não recebe toque (a seleção de palavras continua achando
+           o .word) e tem o mesmo recuo vertical da palavra: o traço fica na mesma altura */
+        #subtitle-content .w-txt, #subtitle-trad .w-txt { pointer-events: none; }
+        #subtitle-content .w-txt { padding: 2px 0; }
 
         /* O globo fica num canto da caixa, FORA do texto. Antes ele andava no fim
            da ultima linha e reservava ~30px dela: por causa disso uma legenda que
@@ -1137,6 +1159,8 @@
                         <div class="color-pick">Fundo <input type="color" id="bgColor" value="#000000"></div>
                     </div>
                 </div>
+                <button id="btn-destacar-fala" class="btn btn-soft btn-wide" style="margin-top:10px" onclick="toggleDestacarFala()">〰️ Sublinhar o trecho falado</button>
+                <div class="hint">Sublinha em branco o pedaço que está sendo dito agora, na legenda em inglês e na tradução embaixo dela.</div>
             </div>
 
             <div class="section-title">Fonte da legenda</div>
@@ -1231,6 +1255,13 @@
 
             <div class="section-title">Tradução na legenda</div>
             <div class="card">
+                <button id="btn-trad-sempre" class="btn btn-soft btn-wide" onclick="toggleTradSempre()">📌 Tradução sempre à mostra</button>
+                <div class="hint" style="margin-bottom:10px">
+                    <b>Ligada:</b> a tradução fica <b>sempre visível</b> embaixo da legenda,
+                    com o vídeo tocando ou pausado — sem borrão. O olho dos botões flutuantes
+                    ainda esconde a da legenda atual, se quiser tentar entender sozinho.
+                    <b>Desligada:</b> vale a opção de baixo.
+                </div>
                 <button id="btn-trad-borrada" class="btn btn-soft btn-wide" onclick="toggleTradBorrada()">🫥 Tradução pronta e borrada</button>
                 <div class="hint">
                     <b>Ligada:</b> a tradução de cada legenda é preparada com antecedência e
@@ -1251,11 +1282,12 @@
             <div class="card">
                 <button id="btn-float-toggle" class="btn btn-soft btn-wide" onclick="toggleFloatBtn()">🌐 Botões flutuantes</button>
                 <div class="hint">
-                    Quando ligado, aparecem três botões flutuando sobre a tela:
-                    o <b>olho</b> revela (ou borra de novo) a tradução sem parar o vídeo,
-                    <b>🌐</b> abre a tradução completa da legenda atual e
-                    <b>▶️/⏸️</b> pausa ou continua o vídeo.
-                    <b>Arraste</b> o bloco para deixá-lo onde preferir — os três andam juntos
+                    Quando ligado, aparecem cinco botões flutuando sobre a tela:
+                    <b>⏮</b> volta uma legenda, <b>▶/⏸</b> pausa ou continua o vídeo,
+                    <b>⏭</b> avança uma legenda, <b>↺</b> repete a legenda atual desde o
+                    começo e o <b>olho</b> revela (ou borra de novo) a tradução sem parar o vídeo.
+                    A tradução completa da legenda continua no <b>🌐</b> do fim da legenda.
+                    <b>Arraste</b> o bloco para deixá-lo onde preferir — os cinco andam juntos
                     e a posição fica salva.
                 </div>
             </div>
@@ -1373,9 +1405,11 @@
 
     <!-- Botões flutuantes: arraste o bloco para posicionar, toque em cada um para agir -->
     <div id="float-tools">
+        <button id="float-voltar" title="Voltar uma legenda" aria-label="Voltar uma legenda"><svg viewBox="0 0 24 24"><path d="M18 5.5v13L8.5 12z"/><path d="M6 5.5v13"/></svg></button>
+        <button id="float-playpause" title="Pausar / continuar" aria-label="Pausar ou continuar"></button>
+        <button id="float-avancar" title="Avançar uma legenda" aria-label="Avançar uma legenda"><svg viewBox="0 0 24 24"><path d="M6 5.5v13l9.5-6.5z"/><path d="M18 5.5v13"/></svg></button>
+        <button id="float-repetir" title="Repetir a legenda atual" aria-label="Repetir a legenda atual"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
         <button id="float-revelar" title="Revelar a tradução (sem parar o vídeo)" aria-label="Revelar a tradução"></button>
-        <button id="float-translate" title="Traduzir a legenda atual">🌐</button>
-        <button id="float-playpause" title="Pausar / continuar">▶️</button>
     </div>
 
     <!-- ============ CARD DE TRADUÇÃO ============ -->
@@ -1826,8 +1860,12 @@
             atualizarMiniPlay();
             const b = document.getElementById('float-playpause');
             if(!b) return;
-            const icone = isPlayingNow() ? '⏸️' : '▶️';
-            if(b.textContent !== icone) b.textContent = icone;   // só mexe no DOM se mudou
+            const estado = isPlayingNow() ? 'pausa' : 'play';
+            if(b.dataset.icone === estado) return;               // só mexe no DOM se mudou
+            b.dataset.icone = estado;
+            b.innerHTML = estado === 'pausa'
+                ? '<svg viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg>'
+                : '<svg viewBox="0 0 24 24"><path d="M8 5.2v13.6c0 .6.7 1 1.2.7l10.3-6.8c.5-.3.5-1 0-1.3L9.2 4.5c-.5-.3-1.2.1-1.2.7z"/></svg>';
         }
 
         // Trava a rolagem do painel enquanto o vídeo roda; libera ao pausar.
@@ -1853,7 +1891,7 @@
             const bloco = document.getElementById('float-tools');
             let pos = null;
             try { pos = JSON.parse(localStorage.getItem('ejoy_float_pos') || 'null'); } catch(e) {}
-            const L = bloco.offsetWidth || 114, A = bloco.offsetHeight || 52, margem = 8;
+            const L = bloco.offsetWidth || 232, A = bloco.offsetHeight || 40, margem = 8;
             let left = pos ? pos.left : (window.innerWidth - L - 16);
             let top  = pos ? pos.top  : (window.innerHeight * 0.55);
             // Nunca deixa o bloco fora da tela (ex.: girou o aparelho)
@@ -1866,19 +1904,30 @@
         function setupFloatBtn() {
             const bloco = document.getElementById('float-tools');
             let x0 = 0, y0 = 0, bx = 0, by = 0, arrastou = false;
+            // Depois de um toque o navegador ainda dispara um "click" no mesmo botão:
+            // sem esta trava cada toque agia DUAS vezes (pausar e despausar, avançar
+            // duas legendas, revelar e borrar de novo).
+            let ultimoToque = 0;
 
             // Qual botão recebeu o toque (os eventos sobem dos botões para o bloco)
             const acao = (alvo) => {
                 if(!alvo || !alvo.closest) return null;
                 if(alvo.closest('#float-playpause')) return 'playpause';
-                if(alvo.closest('#float-translate')) return 'traduzir';
+                if(alvo.closest('#float-voltar')) return 'voltar';
+                if(alvo.closest('#float-avancar')) return 'avancar';
+                if(alvo.closest('#float-repetir')) return 'repetir';
                 if(alvo.closest('#float-revelar')) return 'revelar';
                 return null;
             };
             const executar = (qual) => {
                 if(qual === 'revelar') { alternarTraducao(); return; }
                 if(qual === 'playpause') { togglePlay(); setTimeout(updatePlayPauseIcon, 60); }
-                else if(qual === 'traduzir') floatTranslate();
+                // Mesmos caminhos dos gestos: voltar deixa a tradução à mostra até a
+                // legenda acabar; avançar segue borrado.
+                else if(qual === 'voltar') jumpSubtitle(-1);
+                else if(qual === 'avancar') jumpSubtitle(1);
+                else if(qual === 'repetir') repetirPeloBotao();
+                setTimeout(updatePlayPauseIcon, 150);
             };
 
             bloco.addEventListener('touchstart', e => {
@@ -1910,6 +1959,7 @@
                     const r = bloco.getBoundingClientRect();
                     try { localStorage.setItem('ejoy_float_pos', JSON.stringify({left: r.left, top: r.top})); } catch(err) {}
                 } else {
+                    ultimoToque = Date.now();
                     executar(acao(e.target));
                 }
             }, {passive:true});
@@ -1917,8 +1967,16 @@
             // Também funciona com mouse (útil para testar no computador)
             bloco.addEventListener('click', e => {
                 e.stopPropagation();
+                if(Date.now() - ultimoToque < 800) return;   // já agiu no toque
                 if(!arrastou) executar(acao(e.target));
             });
+        }
+
+        // Botão ↺: igual ao gesto de deslizar para cima (respeita "Pausar e
+        // traduzir ao repetir"). Com a opção desligada, o vídeo segue como estava.
+        function repetirPeloBotao() {
+            repetirLegenda();
+            if(REPETIR_PAUSA) { pauseAny(); mostrarTraducaoRapida(); }
         }
 
         function floatTranslate() {
@@ -4056,6 +4114,24 @@
                 ? '👁️ Tradução pronta e borrada: LIGADA'
                 : '👁️ Tradução pronta e borrada: DESLIGADA';
         }
+        // Tradução SEMPRE à mostra embaixo da legenda (desligada por padrão)
+        let TRAD_SEMPRE = localStorage.getItem('ejoy_trad_sempre') === '1';
+        function applyTradSempreLabel() {
+            const b = document.getElementById('btn-trad-sempre');
+            if(b) b.textContent = TRAD_SEMPRE
+                ? '📌 Tradução sempre à mostra: LIGADA'
+                : '📌 Tradução sempre à mostra: DESLIGADA';
+        }
+        function toggleTradSempre() {
+            TRAD_SEMPRE = !TRAD_SEMPRE;
+            localStorage.setItem('ejoy_trad_sempre', TRAD_SEMPRE ? '1' : '0');
+            applyTradSempreLabel();
+            // Vale já na legenda que está na tela
+            esconderTraducaoRapida();
+            aplicarEstadoDaTraducao();
+            prepararTraducoes(currentCueIndex);
+            atualizarBotoesDaLegenda();
+        }
         function toggleTradBorrada() {
             TRAD_BORRADA = !TRAD_BORRADA;
             localStorage.setItem('ejoy_trad_borrada', TRAD_BORRADA ? '1' : '0');
@@ -4099,7 +4175,7 @@
         }
         // Põe na fila os blocos daqui para a frente que ainda não têm tradução
         function prepararTraducoes(idx) {
-            if(!TRAD_BORRADA || idx < 0 || !subtitles.length) return;
+            if(!(TRAD_BORRADA || TRAD_SEMPRE) || idx < 0 || !subtitles.length) return;
             if(tradFalhasSeguidas >= 4) return;      // tradutor fora do ar: para de insistir
             const fim = Math.min(subtitles.length - 1, idx + TRAD_ADIANTE);
             for(let i = idx; i <= fim; i++) {
@@ -4242,18 +4318,32 @@
         }
 
         // ===================== TRECHO SENDO FALADO =====================
-        // Uma sombra leve sobre o pedaço da legenda que está sendo dito agora, só
-        // para você se situar. O pedaço é a legenda ORIGINAL que está tocando (a do
+        // Um sublinhado branco no pedaço da legenda que está sendo dito agora, só
+        // para você se situar (antes era uma sombra; liga/desliga em Ajustes). O pedaço é a legenda ORIGINAL que está tocando (a do
         // YouTube vem em trechos curtos, de 3 a 8 palavras, com início exato). Se o
         // trecho for longo (legenda feita por gente vem em frases inteiras), a
         // sombra cobre uma janela de ~6 palavras que anda junto com a fala — ali o
         // tempo de cada palavra é estimado pelas letras, então é aproximado.
         const FALA_TRECHO_MAX = 7;      // acima disso, só a janela em volta da palavra atual
         let falandoChave = '';
+        let DESTACAR_FALA = localStorage.getItem('ejoy_destacar_fala') !== '0';
+        function applyDestacarFalaLabel() {
+            const b = document.getElementById('btn-destacar-fala');
+            if(b) b.textContent = DESTACAR_FALA
+                ? '〰️ Sublinhar o trecho falado: LIGADO'
+                : '〰️ Sublinhar o trecho falado: DESLIGADO';
+        }
+        function toggleDestacarFala() {
+            DESTACAR_FALA = !DESTACAR_FALA;
+            localStorage.setItem('ejoy_destacar_fala', DESTACAR_FALA ? '1' : '0');
+            applyDestacarFalaLabel();
+            falandoChave = '#';            // força refazer (ou limpar) já
+            destacarFalando(getTime() + subtitleOffset, currentCueIndex);
+        }
         function destacarFalando(t, idx) {
             const sub = idx >= 0 ? subtitles[idx] : null;
             let faixa = null;
-            if(sub && Array.isArray(sub.w) && sub.w.length) {
+            if(DESTACAR_FALA && sub && Array.isArray(sub.w) && sub.w.length) {
                 const w = sub.w;
                 let j = -1;
                 for(let i = 0; i < w.length; i++) { if(t >= w[i].t && t < w[i].f) { j = i; break; } }
@@ -4267,21 +4357,92 @@
                 }
             }
             const chave = faixa ? idx + ':' + faixa[0] + '-' + faixa[1] : '';
-            if(chave === falandoChave) return;          // nada mudou: não mexe no DOM
-            falandoChave = chave;
-            subContent.querySelectorAll('.word.falando').forEach(el =>
-                el.classList.remove('falando', 'falando-ini', 'falando-fim'));
-            if(!faixa) return;                          // silêncio entre as falas: sem sombra
-            const palavras = subContent.querySelectorAll('.word');
-            for(let i = faixa[0]; i <= faixa[1]; i++) {
-                const el = palavras[i];
-                if(!el) continue;
-                el.classList.add('falando');
-                // Pontas arredondadas só no começo e no fim de cada linha da faixa
-                const ant = palavras[i - 1], prox = palavras[i + 1];
-                if(i === faixa[0] || !ant || ant.parentNode !== el.parentNode) el.classList.add('falando-ini');
-                if(i === faixa[1] || !prox || prox.parentNode !== el.parentNode) el.classList.add('falando-fim');
+            if(chave !== falandoChave) {                // só mexe no DOM quando muda
+                falandoChave = chave;
+                subContent.querySelectorAll('.word.falando').forEach(el =>
+                    el.classList.remove('falando', 'falando-ini', 'falando-fim'));
+                if(faixa) {                             // silêncio entre as falas: sem traço
+                    const palavras = subContent.querySelectorAll('.word');
+                    for(let i = faixa[0]; i <= faixa[1]; i++) {
+                        const el = palavras[i];
+                        if(!el) continue;
+                        el.classList.add('falando');
+                        // Na ponta de cada linha o traço para no fim da palavra
+                        const ant = palavras[i - 1], prox = palavras[i + 1];
+                        if(i === faixa[0] || !ant || ant.parentNode !== el.parentNode) el.classList.add('falando-ini');
+                        if(i === faixa[1] || !prox || prox.parentNode !== el.parentNode) el.classList.add('falando-fim');
+                    }
+                }
             }
+            // A tradução chega e muda por conta própria: confere a cada passada
+            sublinharTraducao(faixa);
+        }
+
+        // Tradução: não há tempo por palavra em português, então o trecho é achado
+        // pela PROPORÇÃO — se a fala está entre 40% e 70% da legenda em inglês, o
+        // traço fica nas palavras entre 40% e 70% da tradução. É aproximado (a ordem
+        // das palavras muda de uma língua para outra), mas acompanha o andamento.
+        let tradSubChave = '';
+        function sublinharTraducao(faixa) {
+            if(!subTrad) return;
+            const texto = subTrad.textContent;
+            const visivel = subTrad.style.display !== 'none' && texto && texto !== '…';
+            if(!faixa || !visivel) {
+                if(tradSubChave) {
+                    subTrad.querySelectorAll('.tw.falando').forEach(el => el.classList.remove('falando', 'falando-fim'));
+                    tradSubChave = '';
+                }
+                return;
+            }
+            // Alguém trocou o texto (textContent): quebra em palavras de novo
+            let tws = subTrad.querySelectorAll('.tw');
+            if(!tws.length || subTrad.dataset.tw !== texto) {
+                const pal = texto.split(/\s+/).filter(Boolean);
+                subTrad.textContent = '';
+                pal.forEach((p, i) => {
+                    const s = document.createElement('span');
+                    s.className = 'tw';
+                    const tx = document.createElement('span');
+                    tx.className = 'w-txt'; tx.textContent = p;
+                    s.appendChild(tx);
+                    if(i < pal.length - 1) s.appendChild(document.createTextNode(' '));
+                    subTrad.appendChild(s);
+                });
+                subTrad.dataset.tw = subTrad.textContent;
+                tws = subTrad.querySelectorAll('.tw');
+                tradSubChave = '';
+            }
+            // Onde a fala está na legenda em inglês, em fração das letras
+            const ing = subContent.querySelectorAll('.word');
+            let total = 0, ini = 0, fim = 0;
+            ing.forEach((el, i) => {
+                const n = el.textContent.length;
+                if(i < faixa[0]) ini += n;
+                if(i <= faixa[1]) fim += n;
+                total += n;
+            });
+            if(!total || !tws.length) return;
+            const fIni = ini / total, fFim = fim / total;
+            // As palavras da tradução cujo meio cai nessa fração
+            const tam = Array.from(tws, el => el.textContent.length);
+            const T = tam.reduce((a, b) => a + b, 0) || 1;
+            let acc = 0, a = -1, b = -1, maisPerto = 0, dist = 9;
+            const alvo = (fIni + fFim) / 2;
+            tam.forEach((n, i) => {
+                const meio = (acc + n / 2) / T;
+                if(meio >= fIni && meio <= fFim) { if(a < 0) a = i; b = i; }
+                if(Math.abs(meio - alvo) < dist) { dist = Math.abs(meio - alvo); maisPerto = i; }
+                acc += n;
+            });
+            if(a < 0) { a = b = maisPerto; }            // trecho curtinho: pelo menos uma
+            const chave = texto + '|' + a + '-' + b;
+            if(chave === tradSubChave) return;
+            tradSubChave = chave;
+            tws.forEach((el, i) => {
+                const dentro = i >= a && i <= b;
+                el.classList.toggle('falando', dentro);
+                el.classList.toggle('falando-fim', dentro && i === b);
+            });
         }
         function renderSubtitle(text) {
             subContent.innerHTML = "";
@@ -4290,7 +4451,12 @@
             const palavras = String(text).split(/\s+/).filter(Boolean);
             const criar = (w, i) => {
                 const s = document.createElement('span');
-                s.textContent = w + ' '; s.className = 'word'; s.dataset.index = i;
+                // Mesmo texto de antes ("palavra "), mas a palavra num <span> próprio:
+                // o sublinhado do trecho falado para no fim dela, sem pegar o espaço
+                const tx = document.createElement('span');
+                tx.className = 'w-txt'; tx.textContent = w;
+                s.appendChild(tx); s.appendChild(document.createTextNode(' '));
+                s.className = 'word'; s.dataset.index = i;
                 // Tira a pontuação, mas mantém apóstrofo e hífen DENTRO da palavra:
                 // antes "isn't" virava "isnt" e "well-known" virava "wellknown"
                 s.dataset.raw = w.replace(/[.,\/#!$%\^&\*;:{}=_`~()?"]/g, "").replace(/^['’‘“”\-]+|['’‘“”\-]+$/g, "");
@@ -4358,6 +4524,8 @@
         function aplicarEstadoDaTraducao(texto) {
             const frase = (texto || lastRenderedText || '').trim();
             if(!frase) { esconderTraducaoRapida(); return; }
+            // Opção "sempre à mostra": visível com o vídeo tocando ou pausado
+            if(TRAD_SEMPRE) { mostrarTraducaoRapida(frase); return; }
             // Repetiu a legenda (ou voltou para a anterior): ela fica À MOSTRA até
             // esta legenda acabar — inclusive se o vídeo voltar a tocar no meio.
             if(currentCueIndex >= 0 && currentCueIndex === blocoRevelado) { mostrarTraducaoRapida(frase); return; }
@@ -5457,6 +5625,8 @@
             applyGestoRepetirLabel();
             applyRepetirPausaLabel();
             applyTradBorradaLabel();
+            applyTradSempreLabel();
+            applyDestacarFalaLabel();
             applyTradFontSize();
             applySupadataLabel();
             aplicarVocabOculto();

@@ -139,13 +139,8 @@
             overscroll-behavior: contain;   /* sem "puxar" a página inteira junto */
             padding: 12px; padding-bottom: 40px;
         }
-        /* Com o vídeo rodando, a rolagem do painel trava: um deslize na horizontal
-           não vira rolagem sem querer, e o gesto de legenda fica exato.
-           Pausou o vídeo, a rolagem volta na hora. */
-        body.video-tocando #panel {
-            overflow-y: hidden;
-            touch-action: pan-x;   /* o navegador para de disputar o deslize lateral */
-        }
+        /* (A trava que impedia rolar o painel com o vídeo tocando foi retirada:
+           a rolagem agora funciona sempre, tocando ou pausado.) */
 
         /* ===================== BUSCA AMPLA ===================== */
         /* Ao pesquisar, o player some e a lista de resultados ocupa a tela toda.
@@ -165,8 +160,6 @@
             body.busca-ampla #collapse-bar,
             body.busca-ampla #float-tools { display: none !important; }
             body.busca-ampla #barra-mostrar-video { display: flex; }
-            /* A trava de rolagem com o vídeo tocando não vale aqui: a lista precisa rolar */
-            body.busca-ampla.video-tocando #panel { overflow-y: auto; touch-action: auto; }
         }
         .tab-page { display: none; }
         .tab-page.active { display: block; }
@@ -1868,8 +1861,9 @@
                 : '<svg viewBox="0 0 24 24"><path d="M8 5.2v13.6c0 .6.7 1 1.2.7l10.3-6.8c.5-.3.5-1 0-1.3L9.2 4.5c-.5-.3-1.2.1-1.2.7z"/></svg>';
         }
 
-        // Trava a rolagem do painel enquanto o vídeo roda; libera ao pausar.
-        // Guarda o último estado para não escrever no DOM a cada verificação.
+        // Acompanha tocando/pausado (classe "video-tocando", mini player e tradução).
+        // A rolagem do painel NÃO trava mais. Guarda o último estado para não
+        // escrever no DOM a cada verificação.
         let rolagemTravada = null;
         function atualizarTravaDeRolagem() {
             const tocando = isPlayingNow();
@@ -3133,6 +3127,9 @@
         const MIN_DURACAO_SEGUNDOS = 90;
 
         let nextPageToken = ""; let isFetching = false; let autoPaginas = 0;
+        // Deu erro (sem internet, cota da chave acabou...): a lista para de buscar
+        // sozinha; só tenta de novo quando você rolar ou fizer outra busca
+        let ultimaBuscaFalhou = false;
         async function initSearch() {
             const q = ytInput.value.trim();
             if(q.includes('youtu')) { loadYouTubeFromInput(); return; }
@@ -3164,10 +3161,11 @@
             loader.innerText = "Carregando..."; loader.className = "loading-more";
             resultsList.appendChild(loader);
             try {
-                let u = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=15&q=${encodeURIComponent(q)}&key=${YOUTUBE_API_KEY}`;
+                let u = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=25&q=${encodeURIComponent(q)}&key=${YOUTUBE_API_KEY}`;
                 if(nextPageToken) u += `&pageToken=${nextPageToken}`;
                 const res = await fetchComTempo(u, null, 12000); const d = await res.json(); loader.remove();
-                if(d.error) { alert(d.error.message); return; }
+                if(d.error) { ultimaBuscaFalhou = true; alert(d.error.message); return; }
+                ultimaBuscaFalhou = false;
                 nextPageToken = d.nextPageToken || "";
                 (d.items || []).forEach(i => {
                     const cid = i.id && i.id.channelId;
@@ -3191,23 +3189,25 @@
                 if(!resultsList.children.length) {
                     resultsList.innerHTML = "<div class='empty-msg'>Nenhum canal encontrado.</div>";
                 }
-            } catch(e) { loader.innerText = "Erro na busca."; }
+            } catch(e) { ultimaBuscaFalhou = true; loader.innerText = "Erro na busca."; }
             finally { isFetching = false; }
         }
 
-        async function fetchVideos(q) {
+        async function fetchVideos(q, emSequencia) {
             if(isFetching) return; isFetching = true;
+            if(!emSequencia) autoPaginas = 0;   // cada carregamento novo pode pular até 3 páginas só de Shorts
             const loader = document.createElement('div');
             loader.innerText = "Carregando..."; loader.className = "loading-more";
             resultsList.appendChild(loader);
             try {
                 // Dentro de um canal listamos os vídeos dele por data, sem termo de busca
-                let u = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=10&key=${YOUTUBE_API_KEY}`;
+                let u = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=25&key=${YOUTUBE_API_KEY}`;
                 if(canalAtual) u += `&channelId=${encodeURIComponent(canalAtual.id)}&order=date`;
                 else           u += `&q=${encodeURIComponent(q)}`;
                 if(nextPageToken) u += `&pageToken=${nextPageToken}`;
                 const res = await fetchComTempo(u, null, 12000); const d = await res.json(); loader.remove();
-                if(d.error) { alert(d.error.message); return; }
+                if(d.error) { ultimaBuscaFalhou = true; alert(d.error.message); return; }
+                ultimaBuscaFalhou = false;
                 nextPageToken = d.nextPageToken || "";
                 const videoIds = d.items.map(item => item.id.videoId).join(',');
                 let videosData = {}, videosSegundos = {};
@@ -3248,7 +3248,7 @@
                 if(mostrados === 0 && nextPageToken && autoPaginas < 3) {
                     autoPaginas++;
                     isFetching = false;
-                    await fetchVideos(q);
+                    await fetchVideos(q, true);
                     return;
                 }
                 if(!resultsList.children.length) {
@@ -3256,7 +3256,7 @@
                         ? "<div class='empty-msg'>Este canal não tem vídeos acima de 1:30 (Shorts são filtrados).</div>"
                         : "<div class='empty-msg'>Nenhum vídeo encontrado (Shorts são filtrados).</div>";
                 }
-            } catch(e) { loader.innerText = "Erro na busca."; }
+            } catch(e) { ultimaBuscaFalhou = true; loader.innerText = "Erro na busca."; }
             finally { isFetching = false; }
         }
 
@@ -3299,13 +3299,24 @@
             const pad = n => (n < 10 ? "0" + n : String(n));
             return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
         }
-        // Rolagem infinita no painel
-        document.getElementById('panel').addEventListener('scroll', function() {
-            if(!document.getElementById('page-buscar').classList.contains('active')) return;
-            if(this.scrollTop + this.clientHeight >= this.scrollHeight - 80 && nextPageToken && !isFetching) {
-                carregarMais();
-            }
-        });
+        // Rolagem infinita no painel, como no YouTube: a próxima página já vem
+        // quando faltam ~2 telas para o fim, e sempre que a lista não chega a
+        // encher a tela (muitos Shorts filtrados) ela busca mais sozinha.
+        // O fim real só chega quando o próprio YouTube para de mandar páginas.
+        function precisaDeMais() {
+            const painel = document.getElementById('panel');
+            if(!document.getElementById('page-buscar').classList.contains('active')) return false;
+            if(!nextPageToken || isFetching) return false;
+            if(resultsList.offsetParent === null) return false;   // lista escondida
+            return painel.scrollTop + painel.clientHeight >= painel.scrollHeight - painel.clientHeight * 2;
+        }
+        function verificarCarregarMais() {
+            if(precisaDeMais()) carregarMais();
+        }
+        document.getElementById('panel').addEventListener('scroll', verificarCarregarMais, {passive:true});
+        // Depois de cada página: se a lista ainda não encheu a tela, puxa a próxima
+        new MutationObserver(() => setTimeout(() => { if(!ultimaBuscaFalhou) verificarCarregarMais(); }, 150))
+            .observe(resultsList, {childList: true});
 
         // ===================== LEGENDA AUTOMÁTICA (Supadata) =====================
         function setStatus(text, kind, retryVid) {

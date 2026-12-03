@@ -4329,13 +4329,10 @@
         }
 
         // ===================== TRECHO SENDO FALADO =====================
-        // Um sublinhado branco no pedaço da legenda que está sendo dito agora, só
-        // para você se situar (antes era uma sombra; liga/desliga em Ajustes). O pedaço é a legenda ORIGINAL que está tocando (a do
-        // YouTube vem em trechos curtos, de 3 a 8 palavras, com início exato). Se o
-        // trecho for longo (legenda feita por gente vem em frases inteiras), a
-        // sombra cobre uma janela de ~6 palavras que anda junto com a fala — ali o
-        // tempo de cada palavra é estimado pelas letras, então é aproximado.
-        const FALA_TRECHO_MAX = 7;      // acima disso, só a janela em volta da palavra atual
+        // Um sublinhado branco na LINHA da legenda (1ª ou 2ª) que está sendo dita
+        // agora, só para você se situar (liga/desliga em Ajustes). Antes o traço
+        // andava palavra por palavra; agora fica parado na linha e só pula para a
+        // outra quando a fala chega nela.
         let falandoChave = '';
         let DESTACAR_FALA = localStorage.getItem('ejoy_destacar_fala') !== '0';
         function applyDestacarFalaLabel() {
@@ -4355,16 +4352,20 @@
             const sub = idx >= 0 ? subtitles[idx] : null;
             let faixa = null;
             if(DESTACAR_FALA && sub && Array.isArray(sub.w) && sub.w.length) {
+                // LINHA INTEIRA: o traço marca a 1ª ou a 2ª linha da legenda — a
+                // linha da palavra que está sendo dita (ou da última dita, nas
+                // pausas; antes da primeira palavra, a 1ª linha). Ele não anda de
+                // palavra em palavra: só troca de linha.
                 const w = sub.w;
-                let j = -1;
-                for(let i = 0; i < w.length; i++) { if(t >= w[i].t && t < w[i].f) { j = i; break; } }
-                if(j >= 0) {
-                    const ci = w[j].ci;
-                    let a = j, b = j;
-                    while(a > 0 && w[a - 1].ci === ci) a--;
-                    while(b < w.length - 1 && w[b + 1].ci === ci) b++;
-                    if(b - a + 1 > FALA_TRECHO_MAX) { a = Math.max(a, j - 2); b = Math.min(b, j + 3); }
-                    faixa = [a, b];
+                let j = 0;
+                for(let i = 0; i < w.length; i++) { if(t >= w[i].t) j = i; else break; }
+                const palavras = subContent.querySelectorAll('.word');
+                const el = palavras[Math.min(j, palavras.length - 1)];
+                if(el) {
+                    const linha = el.parentNode;
+                    let a = -1, b = -1;
+                    palavras.forEach((p, i) => { if(p.parentNode === linha) { if(a < 0) a = i; b = i; } });
+                    if(a >= 0) faixa = [a, b];
                 }
             }
             const chave = faixa ? idx + ':' + faixa[0] + '-' + faixa[1] : '';
@@ -4389,10 +4390,10 @@
             sublinharTraducao(faixa);
         }
 
-        // Tradução: não há tempo por palavra em português, então o trecho é achado
-        // pela PROPORÇÃO — se a fala está entre 40% e 70% da legenda em inglês, o
-        // traço fica nas palavras entre 40% e 70% da tradução. É aproximado (a ordem
-        // das palavras muda de uma língua para outra), mas acompanha o andamento.
+        // Tradução: não há tempo por palavra em português, então a parte é achada
+        // pela PROPORÇÃO — se a linha falada vai de 0% a 55% da legenda em inglês, o
+        // traço fica nas palavras entre 0% e 55% da tradução. Também só troca
+        // quando a fala muda de linha.
         let tradSubChave = '';
         function sublinharTraducao(faixa) {
             if(!subTrad) return;

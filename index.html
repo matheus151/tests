@@ -3814,6 +3814,14 @@
         // Após um salto, segura a legenda alvo na tela durante a margem de
         // antecedência, senão ela pisca (o tempo ainda não alcançou o start)
         let stickyCueIdx = -1, stickyCueUntil = 0;
+        // PULO PENDENTE: depois de um seek o YouTube ainda responde o tempo ANTIGO
+        // por um instante (às vezes quase 1s). Antes, essas leituras velhas
+        // traziam a legenda antiga de volta (vai-e-volta na tela), e um segundo
+        // toque rápido partia dela — parecia lento e "engolia" toques. Agora a
+        // legenda-alvo fica valendo até o player chegar perto do ponto pedido.
+        let puloPendente = null;        // { idx, t (tempo do player pedido), ate }
+        const PULO_CHEGOU_S = 0.6;      // o player está a menos disso do ponto pedido
+        const PULO_ESPERA_MAX_MS = 2500; // rede lenta: desiste de segurar depois disso
         // Onde o último pulo deixou o player: { idx, efetivo } (tempo já com o ajuste de sincronia)
         let ultimoPulo = null;
 
@@ -4079,7 +4087,7 @@
             layoutLegenda = { largura: larguraLinha, larguraBlocos, medir: medidorPara(fonte) };
             subtitles = montarBlocos(legendasBrutas, larguraBlocos, layoutLegenda.medir);
             buildSentenceIndex();
-            stickyCueIdx = -1; ultimoPulo = null; lastRenderedText = ""; currentCueIndex = -1;
+            stickyCueIdx = -1; ultimoPulo = null; puloPendente = null; lastRenderedText = ""; currentCueIndex = -1;
             if(playerType !== 'none') renderLogic(getTime());
         }
         function definirLegendas(brutas) {
@@ -4307,7 +4315,14 @@
         }
 
         function renderLogic(time) {
-            const t = time + subtitleOffset;
+            let t = time + subtitleOffset;
+            if(puloPendente) {
+                if(Math.abs(time - puloPendente.t) < PULO_CHEGOU_S || Date.now() > puloPendente.ate) puloPendente = null;
+                else if(subtitles[puloPendente.idx]) {
+                    // Leitura velha do player: mostra o alvo, como se já estivesse lá
+                    t = subtitles[puloPendente.idx].start + 0.01;
+                }
+            }
             let idx = indiceParaTempo(t);
             if(idx !== -1) {
                 stickyCueIdx = -1; // chegou na legenda: dispensa o "segura"
@@ -4621,7 +4636,10 @@
             stickyCueIdx = targetIdx;
             stickyCueUntil = Date.now() + (margem * 1000) + 400;
             lastRenderedText = "";
+            puloPendente = null;
             renderLogic(cueTime + 0.01);
+            // Até o player chegar lá, o alvo vale (ver puloPendente)
+            if(playerType === 'youtube') puloPendente = { idx: targetIdx, t: seekTime, ate: Date.now() + PULO_ESPERA_MAX_MS };
             if(revelar) {
                 blocoRevelado = targetIdx;
                 mostrarTraducaoRapida();   // some o borrão até esta legenda acabar
@@ -4653,6 +4671,9 @@
         const DESLIZE_CANCELA_Y = 30;  // saiu na vertical primeiro: era rolagem
         const DESLIZE_RETORNO  = 0.6;  // terminou longe do ponto mais distante = vai-e-volta
         const DESLIZE_CIMA_MIN = 45;   // subir pelo menos isso para repetir a legenda
+        // Pulo antecipado: com o dedo ainda na tela, andou isso na horizontal (de
+        // forma clara) = já pula, sem esperar o dedo levantar
+        const DESLIZE_DISPARO_PX = 50;
         // Toque no vídeo: o vídeo para depois deste tempo, sem esperar o dedo sair.
         // Curto o bastante para parecer imediato e longo o bastante para o dedo que
         // vai deslizar já ter saído do lugar (aí a pausa nem acontece).
@@ -4695,6 +4716,8 @@
             let pausouNesteToque = false, timerPausa = null;
             // O vídeo estava tocando quando o dedo encostou? (ver o gesto de repetir)
             let tocavaNoInicio = false;
+            // Este deslize já pulou de legenda no meio do caminho (pulo antecipado)
+            let jaPulou = false;
 
             // O gesto de repetir só conta quando COMEÇA na área do vídeo ou na faixa
             // da legenda. Assim a rolagem das listas (vídeo pausado) continua livre.
@@ -4728,7 +4751,7 @@
             document.addEventListener('touchstart', e => {
                 // Dois dedos = pinça/zoom: nunca é comando de legenda
                 if(e.touches.length > 1 || ignorar(e.target)) { ativo = false; return; }
-                ativo = true; cancelado = false; maxDx = 0; maxDy = 0;
+                ativo = true; cancelado = false; maxDx = 0; maxDy = 0; jaPulou = false;
                 alvoInicial = e.target;
                 x0 = e.changedTouches[0].screenX;
                 y0 = e.changedTouches[0].screenY;
@@ -4766,6 +4789,17 @@
                     clearTimeout(timerPausa); timerPausa = null;
                 }
                 if(maxDy > DESLIZE_CANCELA_Y && maxDy > maxDx) cancelado = true;
+                // Pulo antecipado: mesmo critério do fim do gesto (horizontal claro,
+                // rápido, fora da legenda), mas sem esperar o dedo levantar
+                if(!jaPulou && !cancelado && !naLegenda(alvoInicial)) {
+                    const sdx = e.touches[0].screenX - x0, sdy = e.touches[0].screenY - y0;
+                    if(Math.abs(sdx) >= DESLIZE_DISPARO_PX
+                       && Math.abs(sdx) >= Math.abs(sdy) * DESLIZE_RAZAO
+                       && Date.now() - t0 <= DESLIZE_MAX_MS) {
+                        jaPulou = true;
+                        jumpSubtitle(sdx < 0 ? -1 : 1);   // esquerda → anterior | direita → próxima
+                    }
+                }
             }, {passive:true});
 
             document.addEventListener('touchcancel', () => {
@@ -4827,6 +4861,9 @@
                 const pausei = pausouNesteToque;
                 pausouNesteToque = false;
 
+                // Já pulou no meio do deslize: o fim do gesto não faz mais nada
+                // (só devolve o play, se o toque tinha chegado a pausar)
+                if(jaPulou) { jaPulou = false; if(pausei) { tocarAny(); updatePlayPauseIcon(); } return; }
                 if(fimDoToque(e, dx, dy, dur, pausei)) return;   // fica pausado
                 // Não era um toque de pausar (foi deslize, rolagem ou toque fora):
                 // o vídeo volta de onde parou, como se nada tivesse acontecido.

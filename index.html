@@ -486,6 +486,14 @@
                 text-align: justify;
                 -webkit-text-align-last: justify; text-align-last: justify;
             }
+            /* Tradução alinhada com a legenda: se o inglês tem linha justificada,
+               a tradução também é justificada; a última linha dela fica
+               centralizada, como a última linha do inglês. Inglês centralizado
+               → tradução centralizada (o padrão da caixa). */
+            body.panel-collapsed:not(.fs-active) #subtitle-trad.trad-justa {
+                text-align: justify;
+                -webkit-text-align-last: center; text-align-last: center;
+            }
         }
 
         .word {
@@ -4488,6 +4496,7 @@
                 // ainda sem medida da tela: fluxo simples, como antes
                 palavras.forEach((w, i) => subContent.appendChild(criar(w, i)));
                 subContent.appendChild(btn);
+                if(subTrad) subTrad.classList.remove('trad-justa');
                 atualizarTraducaoDaLegenda(text);
                 return;
             }
@@ -4527,6 +4536,8 @@
                 btn.style.top = Math.max(0, ultima.offsetTop + (ultima.offsetHeight / 2) - 12) + 'px';
                 btn.style.bottom = 'auto';
             }
+            // Tradução segue o alinhamento do inglês (ver #subtitle-trad.trad-justa)
+            if(subTrad) subTrad.classList.toggle('trad-justa', !!subContent.querySelector('.linha.justa'));
             atualizarTraducaoDaLegenda(text);
         }
 

@@ -493,27 +493,18 @@
             box-decoration-break: clone; -webkit-box-decoration-break: clone;
         }
         .word.selected { background-color: var(--accent) !important; color: #000 !important; }
-        /* Trecho sendo falado agora: SUBLINHADO BRANCO (no lugar da antiga sombra),
-           na legenda em inglês e na tradução. As palavras vizinhas se emendam num
-           traço só, que passa também por baixo do espaço entre elas; na última
-           palavra de cada linha do trecho o traço para no fim da palavra (.w-txt),
-           sem invadir o espaço seguinte. Liga/desliga em Legenda > Aparência. */
-        /* O traço é um fundo de 2px na base de cada palavra (e não text-decoration):
-           assim ele é contínuo, sem falhas no espaço nem no recuo das palavras. */
-        #subtitle-content .word.falando,
-        #subtitle-trad .tw.falando,
-        #subtitle-content .word.falando-fim .w-txt,
-        #subtitle-trad .tw.falando-fim .w-txt {
-            background-image: linear-gradient(#fff, #fff);
-            background-repeat: no-repeat;
-            background-size: 100% 2px;
-            background-position: 0 100%;
-            border-radius: 0;          /* o .word tem canto arredondado: cortaria o traço */
+        /* Linha sendo falada agora: uma SETINHA pequena e discreta logo antes da
+           primeira palavra da linha (1ª ou 2ª). Fica fora do texto (posição
+           absoluta), então não empurra palavra nem muda a quebra das linhas.
+           Liga/desliga em Legenda > Aparência. */
+        #subtitle-content .word.seta-fala { position: relative; }
+        #subtitle-content .word.seta-fala::before {
+            content: ''; position: absolute; right: calc(100% + 3px); top: 50%;
+            transform: translateY(-50%);
+            border-left: 5px solid rgba(255,255,255,0.6);
+            border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent;
+            pointer-events: none;
         }
-        /* Última palavra do trecho: o fundo da palavra cobre só o recuo da esquerda
-           (1px); o resto do traço vem do .w-txt, que acaba junto com a palavra */
-        #subtitle-content .word.falando-fim { background-size: 1px 2px; }
-        #subtitle-trad .tw.falando-fim { background-image: none; }
         /* O pedaço interno não recebe toque (a seleção de palavras continua achando
            o .word) e tem o mesmo recuo vertical da palavra: o traço fica na mesma altura */
         #subtitle-content .w-txt, #subtitle-trad .w-txt { pointer-events: none; }
@@ -1152,8 +1143,8 @@
                         <div class="color-pick">Fundo <input type="color" id="bgColor" value="#000000"></div>
                     </div>
                 </div>
-                <button id="btn-destacar-fala" class="btn btn-soft btn-wide" style="margin-top:10px" onclick="toggleDestacarFala()">〰️ Sublinhar o trecho falado</button>
-                <div class="hint">Sublinha em branco o pedaço que está sendo dito agora, na legenda em inglês e na tradução embaixo dela.</div>
+                <button id="btn-destacar-fala" class="btn btn-soft btn-wide" style="margin-top:10px" onclick="toggleDestacarFala()">▸ Setinha na linha falada</button>
+                <div class="hint">Uma setinha discreta no começo da linha da legenda (1ª ou 2ª) que está sendo dita agora.</div>
             </div>
 
             <div class="section-title">Fonte da legenda</div>
@@ -4353,8 +4344,8 @@
         function applyDestacarFalaLabel() {
             const b = document.getElementById('btn-destacar-fala');
             if(b) b.textContent = DESTACAR_FALA
-                ? '〰️ Sublinhar o trecho falado: LIGADO'
-                : '〰️ Sublinhar o trecho falado: DESLIGADO';
+                ? '▸ Setinha na linha falada: LIGADA'
+                : '▸ Setinha na linha falada: DESLIGADA';
         }
         function toggleDestacarFala() {
             DESTACAR_FALA = !DESTACAR_FALA;
@@ -4367,7 +4358,7 @@
             const sub = idx >= 0 ? subtitles[idx] : null;
             let faixa = null;
             if(DESTACAR_FALA && sub && Array.isArray(sub.w) && sub.w.length) {
-                // LINHA INTEIRA: o traço marca a 1ª ou a 2ª linha da legenda — a
+                // LINHA INTEIRA: a setinha marca a 1ª ou a 2ª linha da legenda — a
                 // linha da palavra que está sendo dita (ou da última dita, nas
                 // pausas; antes da primeira palavra, a 1ª linha). Ele não anda de
                 // palavra em palavra: só troca de linha.
@@ -4386,23 +4377,15 @@
             const chave = faixa ? idx + ':' + faixa[0] + '-' + faixa[1] : '';
             if(chave !== falandoChave) {                // só mexe no DOM quando muda
                 falandoChave = chave;
-                subContent.querySelectorAll('.word.falando').forEach(el =>
-                    el.classList.remove('falando', 'falando-ini', 'falando-fim'));
-                if(faixa) {                             // silêncio entre as falas: sem traço
-                    const palavras = subContent.querySelectorAll('.word');
-                    for(let i = faixa[0]; i <= faixa[1]; i++) {
-                        const el = palavras[i];
-                        if(!el) continue;
-                        el.classList.add('falando');
-                        // Na ponta de cada linha o traço para no fim da palavra
-                        const ant = palavras[i - 1], prox = palavras[i + 1];
-                        if(i === faixa[0] || !ant || ant.parentNode !== el.parentNode) el.classList.add('falando-ini');
-                        if(i === faixa[1] || !prox || prox.parentNode !== el.parentNode) el.classList.add('falando-fim');
-                    }
+                subContent.querySelectorAll('.word.seta-fala').forEach(el => el.classList.remove('seta-fala'));
+                if(faixa) {                             // setinha antes da 1ª palavra da linha falada
+                    const el = subContent.querySelectorAll('.word')[faixa[0]];
+                    if(el) el.classList.add('seta-fala');
                 }
             }
-            // A tradução chega e muda por conta própria: confere a cada passada
-            sublinharTraducao(faixa);
+            // A tradução não é mais marcada (a setinha fica só na legenda em inglês);
+            // a chamada com null limpa qualquer marca que tenha sobrado
+            sublinharTraducao(null);
         }
 
         // Tradução: não há tempo por palavra em português, então a parte é achada

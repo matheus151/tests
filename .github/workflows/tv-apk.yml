@@ -2,12 +2,53 @@ name: TV APK
 on:
   push:
     branches: [tv-app]
+    paths: ['tv-app/**', '.github/workflows/tv-apk.yml']
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: tv-apk
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: echo ok > ci-probe.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build
+        run: |
+          set -o pipefail
+          cd tv-app
+          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee ../build.log
+      - name: Publish base APK (sem chaves)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp tv-app/app/build/outputs/apk/release/app-release.apk LingoCastTV-base.apk
+          gh release delete tv-latest -y --cleanup-tag || true
+          gh release create tv-latest LingoCastTV-base.apk build.log --prerelease \
+            --target "${{ github.sha }}" \
+            --title "LingoCast TV build ${{ github.run_number }} (sem chaves)" \
+            --notes "APK base sem chaves de API. Commit ${{ github.sha }}"
+      - name: Save log on failure
+        if: failure()
+        run: |
+          [ -f build.log ] || echo "sem log" > build.log
+          grep -nE "^e: |error:|FAILURE|What went wrong" -A3 build.log | head -200 > errors.txt || true
+          cp build.log errors.txt /tmp/
+          git config user.name ci
+          git config user.email ci@users.noreply.github.com
+          git checkout --orphan tv-build-log-tmp
+          git rm -rf . -q
+          cp /tmp/build.log /tmp/errors.txt .
+          echo "${{ github.sha }}" > sha.txt
+          git add build.log errors.txt sha.txt
+          git commit -qm "log run ${{ github.run_number }}"
+          git push -f origin HEAD:tv-build-log

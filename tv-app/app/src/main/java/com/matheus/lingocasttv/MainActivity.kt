@@ -89,6 +89,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (mode == Mode.HISTORY) showHistory()
+        if (mode == Mode.FAVS) adapter.set(Store.favChannels() + Store.favVideos())
     }
 
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
@@ -112,10 +113,10 @@ class MainActivity : Activity() {
                 if (query.isNotEmpty()) runSearch(true) else { adapter.set(emptyList()); status.text = "" }
             }
             Mode.FAVS -> {
-                header.text = "Canais favoritos"
-                val l = Store.favChannels()
+                header.text = "Favoritos"
+                val l = Store.favChannels() + Store.favVideos()
                 adapter.set(l)
-                status.text = if (l.isEmpty()) "Nenhum canal ainda. Abra um canal e use \"☆ Favoritar canal\"." else ""
+                status.text = if (l.isEmpty()) "Nada salvo ainda. Canal: \"☆ Favoritar canal\". Vídeo: menu ↑ do player." else ""
                 if (l.isNotEmpty()) grid.post { grid.getChildAt(0)?.requestFocus() }
             }
             Mode.HISTORY -> showHistory()
@@ -236,6 +237,7 @@ class MainActivity : Activity() {
         }
     }
 
+    @Deprecated("API antiga, suficiente aqui")
     override fun onBackPressed() {
         if (mode == Mode.CHANNEL_VIDEOS) { channel = null; switchTo(lastListMode); return }
         @Suppress("DEPRECATION")

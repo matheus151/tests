@@ -325,9 +325,8 @@ class PlayerActivity : Activity(), EngineListener {
         val t = e.position() - offset
         val i = Subs.indexAt(cues, t)
         if (i < 0) { seekToCue(0); return }
-        val c = cues[i]
-        // já ouviu um pedaço desta fala: repete ela; senão volta uma
-        if (t - c.start > 1.0 && t <= c.end + 0.5) seekToCue(i) else seekToCue(maxOf(0, i - 1))
+        // já passou 1 s desta fala: repete ela; logo no começo dela, volta uma
+        if (t - cues[i].start > 1.0) seekToCue(i) else seekToCue(maxOf(0, i - 1))
         showInfo()
     }
 
@@ -505,6 +504,11 @@ class PlayerActivity : Activity(), EngineListener {
             autoPausedIdx = curIdx
         }
         if (kind == "yt") {
+            val fav = Store.isFavVideo(id)
+            action(if (fav) "★ Tirar dos vídeos favoritos" else "☆ Salvar nos vídeos favoritos") {
+                val on = Store.toggleFavVideo(Item(Item.Kind.VIDEO, id, title, subLine, thumb))
+                status(if (on) "Vídeo salvo nos favoritos" else "Vídeo removido dos favoritos", 2500)
+            }
             action("↻ Buscar a legenda de novo") { loadYouTubeCaptions(true) }
         } else if (filePath != null) {
             if (whisperJob != null) action("■ Parar a geração da legenda") { whisperJob?.cancel(); status("Geração parada", 3000) }

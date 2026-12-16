@@ -94,6 +94,26 @@ object Store {
         return !had
     }
 
+    // ---------- vídeos favoritos ----------
+    fun favVideos(): List<Item> {
+        val a = try { JSONArray(p.getString("fav_videos", "[]")) } catch (_: Exception) { JSONArray() }
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
+            Item(Item.Kind.VIDEO, it.optString("id"), it.optString("title"), it.optString("sub"), it.optString("thumb"))
+        }
+    }
+
+    fun isFavVideo(id: String) = favVideos().any { it.id == id }
+
+    fun toggleFavVideo(v: Item): Boolean {
+        val list = favVideos().toMutableList()
+        val had = list.removeAll { it.id == v.id }
+        if (!had) list.add(0, v)
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("id", it.id).put("title", it.title).put("sub", it.sub).put("thumb", it.thumb)) }
+        p.edit().putString("fav_videos", a.toString()).apply()
+        return !had
+    }
+
     fun lastFolder(): String = p.getString("last_folder", "") ?: ""
     fun setLastFolder(v: String) = p.edit().putString("last_folder", v).apply()
 }

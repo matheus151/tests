@@ -26,6 +26,7 @@ class Translator(ctx: Context, cacheKey: String, private val onReady: () -> Unit
     @Volatile private var focus = 0
     private var job: Job? = null
     @Volatile var lastError = ""; private set
+    @Volatile private var dirty = false
 
     init {
         try {
@@ -50,6 +51,8 @@ class Translator(ctx: Context, cacheKey: String, private val onReady: () -> Unit
     fun stop() { job?.cancel(); save() }
 
     private fun save() {
+        if (!dirty) return
+        dirty = false
         try {
             val o = JSONObject()
             map.forEach { (k, v) -> o.put(k, v) }
@@ -75,6 +78,7 @@ class Translator(ctx: Context, cacheKey: String, private val onReady: () -> Unit
             }
             if (result != null && result.size == texts.size) {
                 texts.forEachIndexed { i, t -> if (result[i].isNotBlank()) map[t] = result[i].trim() }
+                dirty = true
                 fails = 0
                 withContext(Dispatchers.Main) { onReady() }
                 if (++sinceSave >= 5) { save(); sinceSave = 0 }

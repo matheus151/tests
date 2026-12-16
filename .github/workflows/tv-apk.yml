@@ -1,0 +1,13 @@
+name: TV APK
+on:
+  push:
+    branches: [tv-app]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo ok > ci-probe.txt

@@ -45,6 +45,10 @@ object Store {
         get() = p.getFloat("speed", 1f)
         set(v) = p.edit().putFloat("speed", v).apply()
 
+    var hintCount: Int
+        get() = p.getInt("hint_count", 0)
+        set(v) = p.edit().putInt("hint_count", v).apply()
+
     /** Pausa sozinho no fim de cada fala */
     var autoPause: Boolean
         get() = p.getBoolean("auto_pause", false)

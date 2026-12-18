@@ -306,8 +306,8 @@ class PlayerActivity : Activity(), EngineListener {
 
     private fun applyFont() {
         val s = Store.fontScale
-        subEn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f * s)
-        subPt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f * s)
+        subEn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f * s)
+        subPt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f * s)
     }
 
     // ---------------------------------------------------------------- navegação
@@ -482,7 +482,7 @@ class PlayerActivity : Activity(), EngineListener {
             refreshTranslation()
         }
         row({ "Tamanho da legenda: ${(Store.fontScale * 100).toInt()}%" }) { d ->
-            Store.fontScale = ((Store.fontScale * 10).toInt() + d).coerceIn(7, 18) / 10f
+            Store.fontScale = (Math.round(Store.fontScale * 10) + d).coerceIn(5, 15) / 10f
             applyFont()
         }
         row({ "Sincronia: " + when {
@@ -518,7 +518,14 @@ class PlayerActivity : Activity(), EngineListener {
     }
 
     // ---------------------------------------------------------------- EngineListener
-    override fun onReady() { showInfo() }
+    override fun onReady() {
+        showInfo()
+        // dica nas primeiras vezes: onde fica o ajuste do tamanho da letra
+        if (Store.hintCount < 6) {
+            Store.hintCount = Store.hintCount + 1
+            if (now() > statusUntil) status("Dica: ↑ abre o menu (tamanho da letra, tradução, velocidade…)", 6000)
+        }
+    }
 
     override fun onEnded() {
         ended = true

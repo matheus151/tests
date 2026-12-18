@@ -45,6 +45,11 @@ object Store {
         get() = p.getFloat("speed", 1f)
         set(v) = p.edit().putFloat("speed", v).apply()
 
+    /** Modo usado quando a tradução "sempre visível" é desligada no ↓ */
+    var hiddenMode: TradMode
+        get() = TradMode.values().getOrElse(p.getInt("hidden_mode", 1)) { TradMode.BORRADA }
+        set(v) = p.edit().putInt("hidden_mode", v.ordinal).apply()
+
     var hintCount: Int
         get() = p.getInt("hint_count", 0)
         set(v) = p.edit().putInt("hint_count", v).apply()

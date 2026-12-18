@@ -29,7 +29,7 @@ import java.io.File
  *  ←  volta para a fala anterior (ou repete a atual, se já passou 1 s dela)
  *  →  pula para a próxima fala
  *  OK  pausa / continua
- *  ↓  revela / borra a tradução da fala atual
+ *  ↓  liga / desliga a tradução sempre visível (segurar ↓ revela só a fala atual)
  *  ↑  menu (modo da tradução, borrão, tamanho, sincronia, velocidade…)
  *  segurar ← / →  volta / avança 10 s
  */
@@ -346,6 +346,21 @@ class PlayerActivity : Activity(), EngineListener {
         showInfo()
     }
 
+    private var downHeld = false
+
+    /** ↓ rápido: tradução sempre visível  <->  modo anterior (borrada ou desligada) */
+    private fun toggleAlwaysVisible() {
+        if (Store.tradMode == TradMode.VISIVEL) {
+            Store.tradMode = Store.hiddenMode
+        } else {
+            Store.hiddenMode = Store.tradMode
+            Store.tradMode = TradMode.VISIVEL
+        }
+        revealed = false
+        refreshTranslation()
+        status(if (Store.tradMode == TradMode.VISIVEL) "Tradução: sempre visível" else "Tradução: ${Store.tradMode.label.lowercase()}", 1800)
+    }
+
     private fun toggleReveal() {
         if (curIdx < 0) { showInfo(); return }
         revealed = !revealed
@@ -363,6 +378,7 @@ class PlayerActivity : Activity(), EngineListener {
         if (ev.action == KeyEvent.ACTION_UP) {
             return when (code) {
                 KeyEvent.KEYCODE_BACK -> { finishPlayer(); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (!downHeld) toggleAlwaysVisible(); downHeld = false; true }
                 else -> super.dispatchKeyEvent(ev)
             }
         }
@@ -387,7 +403,11 @@ class PlayerActivity : Activity(), EngineListener {
             KeyEvent.KEYCODE_MEDIA_REWIND -> { e?.let { it.seek(it.position() - 10) }; curIdx = -2; showInfo(); return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { nextCue(); return true }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { prevCue(); return true }
-            KeyEvent.KEYCODE_DPAD_DOWN -> { if (ev.repeatCount == 0) toggleReveal(); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (ev.repeatCount == 0) downHeld = false
+                else if (!downHeld) { downHeld = true; toggleReveal() }   // segurou: revela só esta fala
+                return true
+            }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO,
             KeyEvent.KEYCODE_SETTINGS -> { if (ev.repeatCount == 0) openMenu(); return true }
             KeyEvent.KEYCODE_BACK -> return true
@@ -475,6 +495,7 @@ class PlayerActivity : Activity(), EngineListener {
         row({ "Tradução: ${Store.tradMode.label}" }) { d ->
             val v = TradMode.values()
             Store.tradMode = v[(Store.tradMode.ordinal + d + v.size) % v.size]
+            if (Store.tradMode != TradMode.VISIVEL) Store.hiddenMode = Store.tradMode
             revealed = false; refreshTranslation()
         }
         row({ "Borrão da tradução: " + "●".repeat(Store.blurLevel) + "○".repeat(4 - Store.blurLevel) }) { d ->
@@ -523,7 +544,7 @@ class PlayerActivity : Activity(), EngineListener {
         // dica nas primeiras vezes: onde fica o ajuste do tamanho da letra
         if (Store.hintCount < 6) {
             Store.hintCount = Store.hintCount + 1
-            if (now() > statusUntil) status("Dica: ↑ abre o menu (tamanho da letra, tradução, velocidade…)", 6000)
+            if (now() > statusUntil) status("Dica: ↓ liga/desliga a tradução · ↑ abre o menu (tamanho da letra…)", 6000)
         }
     }
 

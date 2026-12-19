@@ -47,6 +47,8 @@ interface Engine {
     fun release()
     /** Durante o "segurar ←/→": pulos aproximados (mais rápidos) */
     fun setScrubbing(on: Boolean) {}
+    /** Qualidade do vídeo (só YouTube): altura em linhas, 0 = automática */
+    fun setQuality(h: Int) {}
 }
 
 /** Vídeo do pendrive: player nativo (Media3/ExoPlayer), leve e com aceleração de hardware. */
@@ -165,16 +167,28 @@ class YouTubeEngine(
         box.addView(web, FrameLayout.LayoutParams(-1, -1))
         val html = """
 <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{width:100%;height:100%}</style></head>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{position:absolute;left:0;top:0;width:100%;height:100%}</style></head>
 <body><div id="p"></div>
 <script>
-var player=null, ready=false;
+var player=null, ready=false, Q=${Store.ytQuality};
+// O YouTube escolhe a qualidade pelo tamanho do player: aqui o player é montado
+// no tamanho da qualidade pedida (ex.: 1920x1080 pixels reais) e esticado na tela.
+function applyQ(h){
+  Q=h; var el=document.getElementById('p'); if(!el) return;
+  if(!h){ el.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%'; return; }
+  var dpr=window.devicePixelRatio||1, W=window.innerWidth, H=window.innerHeight;
+  var w=Math.round(h*16/9/dpr), hh=Math.round(h/dpr), s=Math.min(W/w,H/hh);
+  var left=Math.round((W-w*s)/2), top=Math.round((H-hh*s)/2);
+  el.style.cssText='position:absolute;left:'+left+'px;top:'+top+'px;width:'+w+'px;height:'+hh+'px;transform-origin:0 0;transform:scale('+s+')';
+  try{ if(player&&player.setPlaybackQuality) player.setPlaybackQuality(h>=1080?'hd1080':h>=720?'hd720':'large'); }catch(x){}
+}
 function onYouTubeIframeAPIReady(){
   player=new YT.Player('p',{width:'100%',height:'100%',videoId:'$videoId',
     playerVars:{autoplay:1,controls:0,rel:0,modestbranding:1,iv_load_policy:3,cc_load_policy:0,
-      playsinline:1,fs:0,disablekb:1,start:${startAt.toInt()},origin:'https://matheus151.github.io'},
+      playsinline:1,fs:0,disablekb:1,start:${startAt.toInt()},vq:(Q>=1080?'hd1080':Q>=720?'hd720':'large'),
+      origin:'https://matheus151.github.io'},
     events:{
-      onReady:function(e){ready=true;try{e.target.unloadModule('captions');}catch(x){}
+      onReady:function(e){ready=true;applyQ(Q);try{e.target.unloadModule('captions');}catch(x){}
         e.target.playVideo();Android.onReady(e.target.getDuration()||0);},
       onStateChange:function(e){Android.onState(e.data, player.getCurrentTime()||0);
         if(e.data==1){try{player.unloadModule('captions');}catch(x){}}},
@@ -228,6 +242,7 @@ function onYouTubeIframeAPIReady(){
         js("player.seekTo($x,true);")
     }
     override fun setSpeed(s: Float) { speed = s; js("player.setPlaybackRate($s);") }
+    override fun setQuality(h: Int) { main.post { web.evaluateJavascript("applyQ($h);", null) } }
     override fun release() {
         try {
             web.evaluateJavascript("if(player){player.stopVideo();}", null)

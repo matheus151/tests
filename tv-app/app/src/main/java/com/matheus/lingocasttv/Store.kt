@@ -80,6 +80,11 @@ object Store {
         get() = p.getInt("sub_lift", 0)
         set(v) = p.edit().putInt("sub_lift", v).apply()
 
+    /** Qualidade do YouTube: 0 = automática, ou a altura (480, 720, 1080) */
+    var ytQuality: Int
+        get() = p.getInt("yt_quality", 1080)
+        set(v) = p.edit().putInt("yt_quality", v).apply()
+
     /** 0 = justificado, 1 = centralizado */
     var align: Int
         get() = p.getInt("align", 0)

@@ -794,6 +794,15 @@ class PlayerActivity : Activity(), EngineListener {
             Store.speed = speeds[cycle(i, d, speeds.size)]
             engine?.setSpeed(Store.speed)
         }
+        if (kind == "yt") {
+            val qs = listOf(1080, 720, 480, 0)
+            row({ "Qualidade do vídeo: " + when (Store.ytQuality) {
+                1080 -> "1080p (Full HD)"; 720 -> "720p"; 480 -> "480p (mais leve)"; else -> "Automática" } }) { d ->
+                val i = qs.indexOf(Store.ytQuality).let { if (it < 0) 0 else it }
+                Store.ytQuality = qs[cycle(i, d, qs.size)]
+                engine?.setQuality(Store.ytQuality)
+            }
+        }
         row({ "Pausar no fim de cada fala: " + if (Store.autoPause) "Sim" else "Não" }) { _ ->
             Store.autoPause = !Store.autoPause
             autoPausedIdx = curIdx

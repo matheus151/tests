@@ -25,7 +25,13 @@ jobs:
         run: |
           set -o pipefail
           cd tv-app
-          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee ../build.log
+          # o Maven Central às vezes responde 429: tenta de novo
+          for i in 1 2 3; do
+            gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee ../build.log && exit 0
+            grep -q "429" ../build.log || exit 1
+            sleep 60
+          done
+          exit 1
       - name: Publish base APK (sem chaves)
         if: success()
         env:

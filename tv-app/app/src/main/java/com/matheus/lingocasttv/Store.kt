@@ -75,6 +75,11 @@ object Store {
     var bgStyle: Int
         get() = p.getInt("bg_style", 0)
         set(v) = p.edit().putInt("bg_style", v).apply()
+    /** Altura da caixa da legenda: 0 = padrão; cada nível sobe 14 dp; -1 = mais baixo */
+    var subLift: Int
+        get() = p.getInt("sub_lift", 0)
+        set(v) = p.edit().putInt("sub_lift", v).apply()
+
     /** 0 = justificado, 1 = centralizado */
     var align: Int
         get() = p.getInt("align", 0)

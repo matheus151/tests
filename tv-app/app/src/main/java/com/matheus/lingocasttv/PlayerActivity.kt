@@ -441,9 +441,14 @@ class PlayerActivity : Activity(), EngineListener {
         val shadow = if ((bg ushr 24) < 0x20) 5f else 3f
         subEn.setShadowLayer(shadow, 0f, 1.5f, 0xF0000000.toInt())
         subPt.setShadowLayer(shadow, 0f, 1.5f, 0xF0000000.toInt())
+        // A caixa fica no centro da tela; dentro dela as linhas cheias são
+        // justificadas e a última linha (ou a fala de uma linha só) fica centralizada.
         val justify = Store.align == 0
-        val g = if (justify) Gravity.START else Gravity.CENTER_HORIZONTAL
-        subEn.gravity = g; subPt.gravity = g
+        subEn.gravity = Gravity.CENTER_HORIZONTAL; subPt.gravity = Gravity.CENTER_HORIZONTAL
+        val lp = subPanel.layoutParams as FrameLayout.LayoutParams
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        lp.bottomMargin = dp(18 + Store.subLift * 14)
+        subPanel.layoutParams = lp
         if (Build.VERSION.SDK_INT >= 26) {
             val m = if (justify) Layout.JUSTIFICATION_MODE_INTER_WORD else Layout.JUSTIFICATION_MODE_NONE
             subEn.justificationMode = m; subPt.justificationMode = m
@@ -704,7 +709,13 @@ class PlayerActivity : Activity(), EngineListener {
         row({ "Fundo: ${Store.BG_STYLES[Store.bgStyle.coerceIn(0, Store.BG_STYLES.size - 1)].label}" }) { d ->
             Store.bgStyle = cycle(Store.bgStyle, d, Store.BG_STYLES.size); applyStyle()
         }
-        row({ "Alinhamento: " + if (Store.align == 0) "Justificado" else "Centralizado" }) { _ ->
+        row({ "Altura da legenda: " + when {
+            Store.subLift == 0 -> "padrão"
+            Store.subLift < 0 -> "mais baixa"
+            else -> "+${Store.subLift}" } + "   (← desce · → sobe)" }) { d ->
+            Store.subLift = (Store.subLift + d).coerceIn(-1, 20); applyStyle()
+        }
+        row({ "Texto na caixa: " + if (Store.align == 0) "Justificado" else "Centralizado" }) { _ ->
             Store.align = 1 - Store.align; applyStyle(); showCue(curIdx)
         }
         row({ "Tamanho da legenda: ${Math.round(Store.fontScale * 100)}%" }) { d ->

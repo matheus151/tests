@@ -87,8 +87,12 @@ class MainActivity : Activity() {
         switchTo(if (Store.history().isNotEmpty()) Mode.HISTORY else Mode.VIDEOS)
     }
 
+    private var lastUpdateCheck = 0L
+
     override fun onResume() {
         super.onResume()
+        // confere atualização também ao voltar para o app (no máximo a cada 10 min)
+        if (System.currentTimeMillis() - lastUpdateCheck > 10 * 60_000) checkUpdate()
         if (mode == Mode.HISTORY) showHistory()
         if (mode == Mode.FAVS) adapter.set(Store.favChannels() + Store.favVideos())
     }
@@ -154,9 +158,14 @@ class MainActivity : Activity() {
                 } finally { updating = false }
             }
         }
+    }
+
+    private fun checkUpdate() {
+        lastUpdateCheck = System.currentTimeMillis()
+        val btn = findViewById<TextView>(R.id.navUpdate)
         scope.launch {
             val info = try { withContext(Dispatchers.IO) { Updater.check(this@MainActivity) } } catch (_: Exception) { null }
-            if (info != null) {
+            if (info != null && !updating) {
                 update = info
                 btn.visibility = View.VISIBLE
                 btn.text = "⬇ Atualizar app"

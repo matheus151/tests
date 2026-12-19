@@ -28,6 +28,8 @@
         <TextView android:id="@+id/navFavs" style="@style/NavButton" android:text="⭐ Favoritos" />
         <TextView android:id="@+id/navHistory" style="@style/NavButton" android:text="⏱ Continuar" />
         <TextView android:id="@+id/navFiles" style="@style/NavButton" android:text="💾 Pendrive" />
+        <TextView android:id="@+id/navUpdate" style="@style/NavButton"
+            android:visibility="gone" android:textColor="#7CFF9B" android:text="⬇ Atualizar app" />
     </LinearLayout>
 
     <LinearLayout

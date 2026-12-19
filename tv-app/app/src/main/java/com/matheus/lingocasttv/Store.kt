@@ -50,6 +50,43 @@ object Store {
         get() = TradMode.values().getOrElse(p.getInt("hidden_mode", 1)) { TradMode.BORRADA }
         set(v) = p.edit().putInt("hidden_mode", v.ordinal).apply()
 
+    // ---------- aparência da legenda ----------
+    class Choice(val label: String, val color: Int)
+
+    val SUB_COLORS = listOf(
+        Choice("Branco", 0xFFFFFFFF.toInt()), Choice("Amarelo", 0xFFFFE14D.toInt()),
+        Choice("Ciano", 0xFF7FE7FF.toInt()), Choice("Verde-claro", 0xFFA6F28C.toInt()),
+        Choice("Laranja", 0xFFFFB25C.toInt()))
+    val TR_COLORS = listOf(
+        Choice("Amarelo suave", 0xFFFFD866.toInt()), Choice("Branco", 0xFFFFFFFF.toInt()),
+        Choice("Cinza claro", 0xFFC9CED6.toInt()), Choice("Ciano", 0xFF7FE7FF.toInt()),
+        Choice("Verde-claro", 0xFFA6F28C.toInt()))
+    val BG_STYLES = listOf(
+        Choice("Sombra suave (padrão)", 0x4D000000), Choice("Sem fundo (só contorno)", 0x00000000),
+        Choice("Preto médio", 0x80000000.toInt()), Choice("Preto forte", 0xBF000000.toInt()),
+        Choice("Azul-escuro suave", 0x66102040))
+
+    var subColor: Int
+        get() = p.getInt("sub_color", 0)
+        set(v) = p.edit().putInt("sub_color", v).apply()
+    var trColor: Int
+        get() = p.getInt("tr_color", 0)
+        set(v) = p.edit().putInt("tr_color", v).apply()
+    var bgStyle: Int
+        get() = p.getInt("bg_style", 0)
+        set(v) = p.edit().putInt("bg_style", v).apply()
+    /** 0 = justificado, 1 = centralizado */
+    var align: Int
+        get() = p.getInt("align", 0)
+        set(v) = p.edit().putInt("align", v).apply()
+
+    // ---------- chaves (sobrevivem às atualizações do app) ----------
+    fun saveKeys(yt: String, groq: String, supa: String) =
+        p.edit().putString("k_yt", yt).putString("k_groq", groq).putString("k_supa", supa).apply()
+    fun keyYt() = p.getString("k_yt", "") ?: ""
+    fun keyGroq() = p.getString("k_groq", "") ?: ""
+    fun keySupa() = p.getString("k_supa", "") ?: ""
+
     var hintCount: Int
         get() = p.getInt("hint_count", 0)
         set(v) = p.edit().putInt("hint_count", v).apply()

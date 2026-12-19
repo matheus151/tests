@@ -82,6 +82,7 @@ class MainActivity : Activity() {
             }
         }
 
+        setupUpdater()
         if (Keys.youtube.isEmpty()) status.text = "⚠️ Este APK está sem a chave do YouTube: a busca não vai funcionar."
         switchTo(if (Store.history().isNotEmpty()) Mode.HISTORY else Mode.VIDEOS)
     }
@@ -121,6 +122,45 @@ class MainActivity : Activity() {
             }
             Mode.HISTORY -> showHistory()
             Mode.CHANNEL_VIDEOS -> { }
+        }
+    }
+
+    // ---------------- atualização dentro do app ----------------
+    private var update: Updater.Info? = null
+    private var updating = false
+
+    private fun setupUpdater() {
+        val btn = findViewById<TextView>(R.id.navUpdate)
+        btn.setOnClickListener {
+            val info = update ?: return@setOnClickListener
+            if (updating) return@setOnClickListener
+            if (!Updater.ensurePermission(this)) {
+                Toast.makeText(this, "Permita instalar apps para o LingoCast TV e toque em Atualizar de novo",
+                    Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            updating = true
+            scope.launch {
+                try {
+                    val apk = withContext(Dispatchers.IO) {
+                        Updater.download(this@MainActivity, info.url) { pc -> runOnUiThread { btn.text = "⬇ Baixando $pc%" } }
+                    }
+                    btn.text = "⬇ Instalar"
+                    Updater.install(this@MainActivity, apk)
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e
+                } catch (e: Exception) {
+                    btn.text = "⬇ Atualizar app"
+                    Toast.makeText(this@MainActivity, "Não consegui baixar a atualização: ${e.message}", Toast.LENGTH_LONG).show()
+                } finally { updating = false }
+            }
+        }
+        scope.launch {
+            val info = try { withContext(Dispatchers.IO) { Updater.check(this@MainActivity) } } catch (_: Exception) { null }
+            if (info != null) {
+                update = info
+                btn.visibility = View.VISIBLE
+                btn.text = "⬇ Atualizar app"
+            }
         }
     }
 

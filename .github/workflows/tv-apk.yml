@@ -36,7 +36,7 @@ jobs:
           gh release create tv-latest LingoCastTV-base.apk build.log --prerelease \
             --target "${{ github.sha }}" \
             --title "LingoCast TV build ${{ github.run_number }} (sem chaves)" \
-            --notes "APK base sem chaves de API. Commit ${{ github.sha }}"
+            --notes "APK base sem chaves de API. versionCode=${{ github.run_number }} Commit ${{ github.sha }}"
       - name: Save log on failure
         if: failure()
         run: |

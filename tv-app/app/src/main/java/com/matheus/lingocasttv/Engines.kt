@@ -19,7 +19,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
@@ -53,7 +55,11 @@ class LocalEngine(
     private val useEmbeddedText: Boolean,
     private val l: EngineListener
 ) : Engine {
-    private val exo = ExoPlayer.Builder(ctx).build()
+    // Guarda 20 s já lidos para trás: voltar para a fala anterior fica rápido
+    private val exo = ExoPlayer.Builder(ctx)
+        .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(20_000, true).build())
+        .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000)
+        .build()
     private var readyOnce = false
 
     override fun attach(box: FrameLayout) {
@@ -96,6 +102,7 @@ class LocalEngine(
                 l.onTracks(hasText, hasEn)
             }
         })
+        exo.setSeekParameters(SeekParameters.EXACT)   // volta exatamente no início da fala
         exo.setMediaItem(MediaItem.fromUri(uri))
         exo.prepare()
         if (startAt > 0) exo.seekTo((startAt * 1000).toLong())
@@ -171,7 +178,7 @@ function onYouTubeIframeAPIReady(){
   setInterval(function(){
     if(ready && player && player.getCurrentTime){
       Android.onTime(player.getCurrentTime()||0, player.getPlayerState(), player.getDuration()||0);
-    }},150);
+    }},100);
 }
 </script>
 <script src="https://www.youtube.com/iframe_api"></script>

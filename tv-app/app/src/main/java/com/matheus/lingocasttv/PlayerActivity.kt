@@ -2,17 +2,24 @@ package com.matheus.lingocasttv
 
 import android.app.Activity
 import android.graphics.BlurMaskFilter
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlinx.coroutines.CancellationException
@@ -23,15 +30,17 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.ceil
 
 /**
  * Player com legenda em inglês + tradução embaixo.
- *  ←  volta para a fala anterior (ou repete a atual, se já passou 1 s dela)
+ *  ←  volta para o início exato da fala anterior
  *  →  pula para a próxima fala
- *  OK  pausa / continua
+ *  ↑  repete a fala atual desde o início
  *  ↓  liga / desliga a tradução sempre visível (segurar ↓ revela só a fala atual)
- *  ↑  menu (modo da tradução, borrão, tamanho, sincronia, velocidade…)
+ *  OK  pausa / continua. Pausado aparece a barra com ⚙ (opções)
  *  segurar ← / →  volta / avança 10 s
+ *  Voltar: fecha as opções; fora delas, sai do vídeo
  */
 class PlayerActivity : Activity(), EngineListener {
 
@@ -45,6 +54,12 @@ class PlayerActivity : Activity(), EngineListener {
     private lateinit var info: TextView
     private lateinit var menuScroll: ScrollView
     private lateinit var menu: LinearLayout
+    private lateinit var bar: LinearLayout
+    private lateinit var barTitle: TextView
+    private lateinit var barTime: TextView
+    private lateinit var barProgress: ProgressBar
+    private lateinit var btnPlay: TextView
+    private lateinit var btnGear: TextView
 
     private var engine: Engine? = null
     private var translator: Translator? = null
@@ -58,9 +73,19 @@ class PlayerActivity : Activity(), EngineListener {
     private var filePath: String? = null
     private var cacheKey = ""
 
+    /** Falas como vieram (YouTube, .srt, IA) */
+    private var rawCues: List<Cue> = emptyList()
+    /** Falas exibidas (no YouTube/IA, divididas para caber em 2 linhas) */
     private var cues: List<Cue> = emptyList()
-    private var embedded = false                    // legenda embutida no arquivo
+    /** .srt do pendrive: o app só traduz e controla, não mexe nas falas */
+    private var srtMode = false
+
+    private var embedded = false
     private val embeddedCues = ArrayList<Cue>()
+    private var cuesAreEmbedded = false
+    private var hasSidecar = false
+    private var tracksHandled = false
+
     private var curIdx = -2
     private var revealed = false
     private var offset = 0f
@@ -69,6 +94,14 @@ class PlayerActivity : Activity(), EngineListener {
     private var statusUntil = 0L
     private var lastSave = 0L
     private var ended = false
+    private var ready = false
+
+    // navegação rápida: a fala escolhida aparece na hora, antes do vídeo terminar de pular
+    private var navIdx = -1
+    private var navUntil = 0L
+
+    private var userPaused = false
+    private var downHeld = false
 
     // ======================================================================
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,8 +117,18 @@ class PlayerActivity : Activity(), EngineListener {
         info = findViewById(R.id.info)
         menuScroll = findViewById(R.id.menuScroll)
         menu = findViewById(R.id.menu)
+        bar = findViewById(R.id.pauseBar)
+        barTitle = findViewById(R.id.barTitle)
+        barTime = findViewById(R.id.barTime)
+        barProgress = findViewById(R.id.barProgress)
+        btnPlay = findViewById(R.id.btnPlay)
+        btnGear = findViewById(R.id.btnGear)
         subPt.setLayerType(View.LAYER_TYPE_SOFTWARE, null)   // necessário para o borrão
-        applyFont()
+
+        findViewById<View>(R.id.btnPrev).setOnClickListener { prevCue() }
+        findViewById<View>(R.id.btnNext).setOnClickListener { nextCue() }
+        btnPlay.setOnClickListener { play() }
+        btnGear.setOnClickListener { openMenu() }
 
         val it = intent
         kind = it.getStringExtra("kind") ?: ""
@@ -101,6 +144,7 @@ class PlayerActivity : Activity(), EngineListener {
             id = pathFromUri(uri) ?: uri.toString()
             title = File(id).nameWithoutExtension.ifEmpty { "Vídeo" }
         }
+        barTitle.text = title
 
         if (kind == "yt") {
             cacheKey = "yt_$id"
@@ -111,6 +155,7 @@ class PlayerActivity : Activity(), EngineListener {
             subLine = f.parentFile?.name ?: ""
         }
         offset = Store.offsetFor(cacheKey)
+        applyStyle()
         translator = Translator(this, cacheKey) { refreshTranslation() }
         if (kind == "yt") startYouTube() else startLocal()
         main.post(tick)
@@ -148,7 +193,7 @@ class PlayerActivity : Activity(), EngineListener {
                 status(if (src == "cache") "Legenda carregada" else "Legenda carregada ($src)", 2500)
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
-                status("⚠️ ${e.message}  (↑ menu → tentar de novo)", 12000)
+                status("⚠️ ${e.message}  (⚙ → buscar de novo)", 12000)
             }
         }
     }
@@ -159,6 +204,8 @@ class PlayerActivity : Activity(), EngineListener {
         val sidecar = path?.let { FilesActivity.findSidecar(File(it)) }
         hasSidecar = sidecar != null
         if (sidecar != null) {
+            // Tem .srt: usa as falas exatamente como estão; o app só traduz e controla
+            srtMode = true
             try {
                 setCues(Subs.parse(Subs.readTextFile(sidecar)))
                 status("Legenda: ${sidecar.name}", 3000)
@@ -172,9 +219,6 @@ class PlayerActivity : Activity(), EngineListener {
         engine = LocalEngine(this, uri, resumeAt(), sidecar == null && cues.isEmpty(), this).also { it.attach(box) }
         engine?.setSpeed(Store.speed)
     }
-
-    private var hasSidecar = false
-    private var tracksHandled = false
 
     override fun onTracks(hasText: Boolean, hasEnglishText: Boolean) {
         if (kind != "file" || hasSidecar || tracksHandled) return
@@ -197,23 +241,20 @@ class PlayerActivity : Activity(), EngineListener {
         if (clean.isEmpty()) { if (last != null && last.end > t) last.end = t; return }
         if (last != null && last.text == clean) return
         if (last != null && last.end > t) last.end = t
-        // insere em ordem (o usuário pode ter voltado no vídeo)
         val c = Cue(t, t + 8, clean)
         val pos = embeddedCues.indexOfFirst { it.start > t }.let { if (it < 0) embeddedCues.size else it }
         if (embeddedCues.none { kotlin.math.abs(it.start - t) < 0.3 && it.text == clean }) embeddedCues.add(pos, c)
         cuesAreEmbedded = true
-        cues = ArrayList(embeddedCues)
-        translator?.setCues(cues)
-        translator?.start(scope)
+        srtMode = true          // legenda do próprio arquivo: não mexe nas falas
+        setCues(ArrayList(embeddedCues), keepIdx = true)
     }
-    private var cuesAreEmbedded = false
 
     private fun startWhisper(auto: Boolean) {
         val path = filePath
         if (path == null) { status("⚠️ Só dá para gerar legenda de arquivo no pendrive", 5000); return }
-        if (Keys.groq.isEmpty()) { status("⚠️ APK sem a chave do Groq: não dá para gerar legenda", 8000); return }
+        if (Keys.groq.isEmpty()) { status("⚠️ Sem a chave do Groq: não dá para gerar legenda", 8000); return }
         whisperJob?.cancel()
-        embedded = false; cuesAreEmbedded = false
+        embedded = false; cuesAreEmbedded = false; srtMode = false
         val w = Whisper(this, path, cacheKey)
         if (auto) status("Sem legenda em inglês: gerando com IA (Groq)…", 8000)
         whisperJob = scope.launch {
@@ -222,7 +263,7 @@ class PlayerActivity : Activity(), EngineListener {
                 val made = withContext(Dispatchers.IO) {
                     w.run(startPos,
                         onProgress = { msg -> runOnUiThread { status(msg, 60000) } },
-                        onCues = { list -> runOnUiThread { setCues(list) } })
+                        onCues = { list -> runOnUiThread { setCues(list, keepIdx = true) } })
                 }
                 if (made > 0) status("✅ Legenda gerada para o vídeo inteiro", 4000)
             } catch (e: CancellationException) { throw e
@@ -232,58 +273,125 @@ class PlayerActivity : Activity(), EngineListener {
         }
     }
 
-    // ---------------------------------------------------------------- legendas
-    private fun setCues(list: List<Cue>) {
-        cues = list
+    // ---------------------------------------------------------------- falas
+    @Suppress("UNUSED_PARAMETER")
+    private fun setCues(list: List<Cue>, keepIdx: Boolean = false) {
+        rawCues = list
+        cues = if (srtMode) list else fitTwoLines(list)
         curIdx = -2
-        translator?.setCues(list)
+        navUntil = 0
+        translator?.setCues(cues)
         translator?.start(scope)
+    }
+
+    /** Largura útil do texto na tela, em pixels */
+    private fun textWidth(): Int {
+        val w = resources.displayMetrics.widthPixels
+        return (w - dp(72) * 2 - dp(14) * 2).coerceAtLeast(dp(300))
+    }
+
+    /**
+     * Divide falas longas (YouTube / IA) em partes que cabem em 2 linhas,
+     * repartindo o tempo pelo tamanho de cada parte. Prefere cortar em pontuação.
+     */
+    private fun fitTwoLines(list: List<Cue>): List<Cue> {
+        val paint = TextPaint(subEn.paint)
+        paint.textSize = spToPx(26f * Store.fontScale)
+        val avail = textWidth() * 1.82f        // 2 linhas, com folga para a quebra de palavras
+        val out = ArrayList<Cue>(list.size + 16)
+        for (c in list) {
+            val w = paint.measureText(c.text)
+            if (w <= avail) { out.add(c); continue }
+            val parts = ceil(w / avail).toInt()
+            val words = c.text.split(' ').filter { it.isNotEmpty() }
+            val target = w / parts
+            val pieces = ArrayList<String>()
+            val sb = StringBuilder()
+            for ((i, word) in words.withIndex()) {
+                if (sb.isNotEmpty()) sb.append(' ')
+                sb.append(word)
+                val cur = paint.measureText(sb.toString())
+                val left = words.size - i - 1
+                val punct = word.last() in ",.;:?!"
+                if (pieces.size < parts - 1 && left > 0 &&
+                    (cur >= target || (punct && cur >= target * 0.6f) || cur >= avail * 0.97f)) {
+                    pieces.add(sb.toString()); sb.setLength(0)
+                }
+            }
+            if (sb.isNotEmpty()) pieces.add(sb.toString())
+            val total = pieces.sumOf { it.length }.coerceAtLeast(1)
+            var t = c.start
+            val dur = (c.end - c.start).coerceAtLeast(0.5)
+            for (p in pieces) {
+                val d = dur * p.length / total
+                out.add(Cue(t, t + d, p))
+                t += d
+            }
+        }
+        return out
     }
 
     private val tick = object : Runnable {
         override fun run() {
             update()
-            main.postDelayed(this, 100)
+            main.postDelayed(this, 50)
         }
     }
 
     private fun update() {
         val e = engine ?: return
+        val playing = e.isPlaying
         val pos = e.position()
         val t = pos - offset
         var idx = Subs.indexAt(cues, t)
         if (idx >= 0) {
             val c = cues[idx]
-            // depois do fim da fala: mantém na tela se a próxima vier logo
             val next = cues.getOrNull(idx + 1)
-            if (t > c.end + 2.0 && (next == null || next.start - c.end > 2.0)) idx = -1
+            // terminou a fala: fica na tela um pouco, a não ser que a próxima demore
+            if (t > c.end + 1.5 && (next == null || next.start - c.end > 1.5)) idx = -1
+        }
+        // depois de ←/→/↑: segura a fala escolhida até o vídeo chegar lá
+        if (navUntil > 0) {
+            val target = cues.getOrNull(navIdx)
+            if (target == null || now() > navUntil || idx == navIdx || (t >= target.start - 0.05 && t < target.end)) {
+                navUntil = 0
+            } else idx = navIdx
         }
         // pausa automática no fim de cada fala
-        if (Store.autoPause && e.isPlaying && curIdx >= 0 && autoPausedIdx != curIdx) {
+        if (Store.autoPause && playing && curIdx >= 0 && autoPausedIdx != curIdx && navUntil == 0L) {
             val c = cues.getOrNull(curIdx)
             if (c != null && t >= c.end - 0.05 && t < c.end + 0.6) {
                 autoPausedIdx = curIdx
                 e.pause()
-                showInfo()
             }
         }
-        if (idx != curIdx) {
-            curIdx = idx
-            revealed = false
-            renderCue()
-            translator?.focusOn(idx)
+        if (idx != curIdx) showCue(idx)
+
+        // barra de pausa
+        if (!playing && (userPaused || ended) && bar.visibility != View.VISIBLE && menuScroll.visibility != View.VISIBLE) showBar()
+        if (playing && bar.visibility == View.VISIBLE) hideBar()
+        if (bar.visibility == View.VISIBLE) {
+            val d = e.duration()
+            barTime.text = Subs.fmtTime(pos) + (if (d > 0) " / " + Subs.fmtTime(d) else "") +
+                (if (cues.isNotEmpty() && curIdx >= 0) "    ·    fala ${curIdx + 1} de ${cues.size}" else "")
+            barProgress.progress = if (d > 0) (pos / d * 1000).toInt() else 0
         }
+
         if (now() - lastSave > 5000) saveProgress()
         updateInfo()
     }
 
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
-    private fun renderCue() {
-        val c = cues.getOrNull(curIdx)
+    private fun showCue(idx: Int) {
+        curIdx = idx
+        revealed = false
+        translator?.focusOn(idx)
+        val c = cues.getOrNull(idx)
         if (c == null) { subPanel.visibility = View.GONE; return }
         subPanel.visibility = View.VISIBLE
         subEn.text = c.text
+        fitSize(subEn, c.text, 26f)
         refreshTranslation()
     }
 
@@ -294,9 +402,10 @@ class PlayerActivity : Activity(), EngineListener {
         val tr = translator?.get(c.text)
         subPt.visibility = View.VISIBLE
         subPt.text = tr ?: "…"
+        fitSize(subPt, tr ?: "…", 20f)
         val blur = when (mode) {
             TradMode.BORRADA -> !revealed
-            TradMode.VISIVEL -> revealed      // ↓ no modo visível borra só esta fala
+            TradMode.VISIVEL -> revealed      // segurar ↓ no modo visível borra só esta fala
             TradMode.DESLIGADA -> false
         }
         val radius = Store.blurLevel * 4f * resources.displayMetrics.density
@@ -304,49 +413,106 @@ class PlayerActivity : Activity(), EngineListener {
         subPt.invalidate()
     }
 
-    private fun applyFont() {
-        val s = Store.fontScale
-        subEn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f * s)
-        subPt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f * s)
+    /** Garante no máximo 2 linhas: diminui a letra desta fala se precisar (até 75%). */
+    private fun fitSize(tv: TextView, text: String, baseSp: Float) {
+        var size = spToPx(baseSp * Store.fontScale)
+        val min = size * 0.75f
+        val paint = TextPaint(tv.paint)
+        val w = textWidth()
+        while (true) {
+            paint.textSize = size
+            val lines = StaticLayout.Builder.obtain(text, 0, text.length, paint, w).build().lineCount
+            if (lines <= 2 || size <= min) break
+            size *= 0.92f
+        }
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+    }
+
+    private fun spToPx(sp: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    /** Cores, fundo e alinhamento escolhidos nas opções */
+    private fun applyStyle() {
+        subEn.setTextColor(Store.SUB_COLORS.getOrElse(Store.subColor) { Store.SUB_COLORS[0] }.color)
+        subPt.setTextColor(Store.TR_COLORS.getOrElse(Store.trColor) { Store.TR_COLORS[0] }.color)
+        val bg = Store.BG_STYLES.getOrElse(Store.bgStyle) { Store.BG_STYLES[0] }.color
+        subPanel.background = GradientDrawable().apply { setColor(bg); cornerRadius = dp(8).toFloat() }
+        // sem fundo: contorno mais forte para ler em cima de imagem clara
+        val shadow = if ((bg ushr 24) < 0x20) 5f else 3f
+        subEn.setShadowLayer(shadow, 0f, 1.5f, 0xF0000000.toInt())
+        subPt.setShadowLayer(shadow, 0f, 1.5f, 0xF0000000.toInt())
+        val justify = Store.align == 0
+        val g = if (justify) Gravity.START else Gravity.CENTER_HORIZONTAL
+        subEn.gravity = g; subPt.gravity = g
+        if (Build.VERSION.SDK_INT >= 26) {
+            val m = if (justify) Layout.JUSTIFICATION_MODE_INTER_WORD else Layout.JUSTIFICATION_MODE_NONE
+            subEn.justificationMode = m; subPt.justificationMode = m
+        }
     }
 
     // ---------------------------------------------------------------- navegação
-    private fun seekToCue(i: Int) {
+    /** Fala de referência: a escolhida há pouco, a que está na tela ou a última que começou */
+    private fun baseIdx(): Int {
+        if (navUntil > 0 && navIdx >= 0) return navIdx
+        if (curIdx >= 0) return curIdx
+        val e = engine ?: return -1
+        return Subs.indexAt(cues, e.position() - offset)
+    }
+
+    private fun jumpTo(i: Int) {
+        val e = engine ?: return
         val c = cues.getOrNull(i) ?: return
-        curIdx = -2
+        navIdx = i
+        navUntil = now() + 2000
         autoPausedIdx = i - 1
-        engine?.seek(c.start + offset - 0.05)
-        engine?.play()
+        showCue(i)                              // aparece na hora
+        e.seek(c.start + offset)                // início exato da fala
+        play()
     }
 
     private fun prevCue() {
         val e = engine ?: return
         if (cues.isEmpty()) { e.seek(e.position() - 5); return }
-        val t = e.position() - offset
-        val i = Subs.indexAt(cues, t)
-        if (i < 0) { seekToCue(0); return }
-        // já passou 1 s desta fala: repete ela; logo no começo dela, volta uma
-        if (t - cues[i].start > 1.0) seekToCue(i) else seekToCue(maxOf(0, i - 1))
-        showInfo()
+        val showing = navUntil > 0 || curIdx >= 0
+        val b = baseIdx()
+        // sem fala na tela (intervalo): volta para a que acabou de passar
+        val target = if (!showing) b.coerceAtLeast(0) else (b - 1).coerceAtLeast(0)
+        jumpTo(target)
     }
 
     private fun nextCue() {
         val e = engine ?: return
-        val t = e.position() - offset
-        val i = Subs.indexAt(cues, t)
-        if (i + 1 < cues.size) seekToCue(i + 1)
-        else e.seek(e.position() + 5)
-        showInfo()
+        if (cues.isEmpty()) { e.seek(e.position() + 5); return }
+        val target = baseIdx() + 1
+        if (target < cues.size) jumpTo(target) else e.seek(e.position() + 5)
+    }
+
+    private fun repeatCue() {
+        if (cues.isEmpty()) { engine?.let { it.seek(it.position() - 5); play() }; return }
+        jumpTo(baseIdx().coerceAtLeast(0))
+    }
+
+    private fun play() {
+        val e = engine ?: return
+        if (ended) { ended = false; if (navUntil == 0L) e.seek(0.0) }
+        userPaused = false
+        autoPausedIdx = curIdx
+        e.play()
+        hideBar()
+    }
+
+    private fun pause() {
+        val e = engine ?: return
+        userPaused = true
+        e.pause()
+        saveProgress()
+        showBar()
     }
 
     private fun togglePlay() {
         val e = engine ?: return
-        if (ended) { ended = false; e.seek(0.0); e.play(); return }
-        if (e.isPlaying) { e.pause(); saveProgress() } else { autoPausedIdx = curIdx; e.play() }
-        showInfo()
+        if (e.isPlaying) pause() else play()
     }
-
-    private var downHeld = false
 
     /** ↓ rápido: tradução sempre visível  <->  modo anterior (borrada ou desligada) */
     private fun toggleAlwaysVisible() {
@@ -358,110 +524,122 @@ class PlayerActivity : Activity(), EngineListener {
         }
         revealed = false
         refreshTranslation()
-        status(if (Store.tradMode == TradMode.VISIVEL) "Tradução: sempre visível" else "Tradução: ${Store.tradMode.label.lowercase()}", 1800)
+        status(if (Store.tradMode == TradMode.VISIVEL) "Tradução: sempre visível" else "Tradução: ${Store.tradMode.label.lowercase()}", 1500)
     }
 
     private fun toggleReveal() {
-        if (curIdx < 0) { showInfo(); return }
+        if (curIdx < 0) return
         revealed = !revealed
         refreshTranslation()
     }
 
+    // ---------------------------------------------------------------- barra de pausa
+    private fun showBar() {
+        if (bar.visibility == View.VISIBLE) return
+        bar.visibility = View.VISIBLE
+        btnPlay.requestFocus()
+        bar.post { subPanel.translationY = -(bar.height - dp(10)).toFloat() }
+    }
+
+    private fun hideBar() {
+        if (bar.visibility != View.VISIBLE) return
+        bar.visibility = View.GONE
+        subPanel.translationY = 0f
+        findViewById<View>(R.id.root).requestFocus()
+    }
+
+    // ---------------------------------------------------------------- controle remoto
     override fun dispatchKeyEvent(ev: KeyEvent): Boolean {
         val code = ev.keyCode
+        val isBack = code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE
+        // Painel de opções aberto: Voltar fecha só o painel
         if (menuScroll.visibility == View.VISIBLE) {
-            if (ev.action == KeyEvent.ACTION_DOWN &&
-                (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU)) { closeMenu(); return true }
-            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU) return true
+            if (isBack || code == KeyEvent.KEYCODE_MENU) {
+                if (ev.action == KeyEvent.ACTION_UP) closeMenu()
+                return true
+            }
             return super.dispatchKeyEvent(ev)
         }
+        val barOn = bar.visibility == View.VISIBLE
         if (ev.action == KeyEvent.ACTION_UP) {
-            return when (code) {
-                KeyEvent.KEYCODE_BACK -> { finishPlayer(); true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> { if (!downHeld) toggleAlwaysVisible(); downHeld = false; true }
+            return when {
+                isBack -> { finishPlayer(); true }
+                code == KeyEvent.KEYCODE_DPAD_DOWN -> { if (!downHeld) toggleAlwaysVisible(); downHeld = false; true }
                 else -> super.dispatchKeyEvent(ev)
             }
         }
         if (ev.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(ev)
         val e = engine
         when (code) {
-            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                val fwd = code == KeyEvent.KEYCODE_DPAD_RIGHT
-                if (ev.repeatCount == 0) { if (fwd) nextCue() else prevCue() }
-                else if (ev.repeatCount % 3 == 0 && e != null) {
-                    e.seek(e.position() + if (fwd) 10 else -10); curIdx = -2; showInfo()
-                }
-                return true
-            }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
-                if (ev.repeatCount == 0) togglePlay(); return true
-            }
-            KeyEvent.KEYCODE_MEDIA_PLAY -> { e?.play(); showInfo(); return true }
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> { e?.pause(); showInfo(); return true }
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { e?.let { it.seek(it.position() + 10) }; curIdx = -2; showInfo(); return true }
-            KeyEvent.KEYCODE_MEDIA_REWIND -> { e?.let { it.seek(it.position() - 10) }; curIdx = -2; showInfo(); return true }
-            KeyEvent.KEYCODE_MEDIA_NEXT -> { nextCue(); return true }
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { prevCue(); return true }
+            KeyEvent.KEYCODE_DPAD_UP -> { if (ev.repeatCount == 0) repeatCue(); return true }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (ev.repeatCount == 0) downHeld = false
                 else if (!downHeld) { downHeld = true; toggleReveal() }   // segurou: revela só esta fala
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO,
-            KeyEvent.KEYCODE_SETTINGS -> { if (ev.repeatCount == 0) openMenu(); return true }
-            KeyEvent.KEYCODE_BACK -> return true
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (barOn) return super.dispatchKeyEvent(ev)       // pausado: anda entre os botões
+                val fwd = code == KeyEvent.KEYCODE_DPAD_RIGHT
+                if (ev.repeatCount == 0) { if (fwd) nextCue() else prevCue() }
+                else if (ev.repeatCount % 3 == 0 && e != null) {
+                    e.seek(e.position() + if (fwd) 10 else -10); navUntil = 0; curIdx = -2
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (barOn) return super.dispatchKeyEvent(ev)       // aperta o botão em foco
+                if (ev.repeatCount == 0) togglePlay(); return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> { if (ev.repeatCount == 0) togglePlay(); return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { play(); return true }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> { pause(); return true }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { e?.let { it.seek(it.position() + 10) }; navUntil = 0; curIdx = -2; return true }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { e?.let { it.seek(it.position() - 10) }; navUntil = 0; curIdx = -2; return true }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { nextCue(); return true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { prevCue(); return true }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_INFO -> {
+                if (ev.repeatCount == 0) { if (e?.isPlaying == true) pause(); openMenu() }; return true
+            }
         }
+        if (isBack) return true
         return super.dispatchKeyEvent(ev)
     }
 
-    // ---------------------------------------------------------------- informações
+    // ---------------------------------------------------------------- mensagens
     private fun status(msg: String, ms: Long) {
         statusMsg = msg
         statusUntil = now() + ms
         updateInfo()
     }
 
-    private var infoUntil = 0L
-    private fun showInfo() { infoUntil = now() + 2500; updateInfo() }
-
     private fun updateInfo() {
-        val e = engine ?: return
-        val t0 = now()
-        val lines = ArrayList<String>()
-        if (t0 < infoUntil || !e.isPlaying) {
-            val d = e.duration()
-            val icon = if (e.isPlaying) "▶" else "⏸"
-            var l = "$icon  ${Subs.fmtTime(e.position())}" + (if (d > 0) " / ${Subs.fmtTime(d)}" else "")
-            if (cues.isNotEmpty() && curIdx >= 0) l += "    fala ${curIdx + 1}/${cues.size}"
-            lines.add(l)
-            if (!e.isPlaying && title.isNotEmpty()) lines.add(0, title)
-        }
-        if (t0 < statusUntil && statusMsg.isNotEmpty()) lines.add(statusMsg)
-        if (lines.isEmpty()) { info.visibility = View.GONE; return }
-        val txt = lines.joinToString("\n")
-        if (info.text.toString() != txt) info.text = txt
-        info.visibility = View.VISIBLE
+        if (now() < statusUntil && statusMsg.isNotEmpty()) {
+            if (info.text.toString() != statusMsg) info.text = statusMsg
+            info.visibility = View.VISIBLE
+        } else info.visibility = View.GONE
     }
 
-    // ---------------------------------------------------------------- menu ↑
+    // ---------------------------------------------------------------- opções (⚙)
     private fun openMenu() {
         buildMenu()
         menuScroll.visibility = View.VISIBLE
+        menuScroll.scrollTo(0, 0)
         menu.getChildAt(1)?.requestFocus()
     }
 
     private fun closeMenu() {
         menuScroll.visibility = View.GONE
-        findViewById<View>(R.id.root).requestFocus()
+        if (bar.visibility == View.VISIBLE) btnGear.requestFocus()
+        else if (engine?.isPlaying == false) showBar()
+        else findViewById<View>(R.id.root).requestFocus()
     }
 
-    /** Linha do menu: OK ou → avança o valor, ← volta. */
+    /** Linha das opções: OK ou → avança o valor, ← volta. */
     private fun row(label: () -> String, change: (Int) -> Unit): TextView {
         val tv = TextView(this)
         tv.textSize = 19f
         tv.setTextColor(0xFFF2F4F7.toInt())
-        tv.setPadding(dp(16), dp(14), dp(16), dp(14))
+        tv.setPadding(dp(16), dp(13), dp(16), dp(13))
         tv.isFocusable = true
         tv.isClickable = true
         tv.setBackgroundResource(R.drawable.menu_row_bg)
@@ -472,7 +650,7 @@ class PlayerActivity : Activity(), EngineListener {
                 change(if (k == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1); tv.text = label(); true
             } else false
         }
-        menu.addView(tv, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        menu.addView(tv, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
         return tv
     }
 
@@ -481,49 +659,80 @@ class PlayerActivity : Activity(), EngineListener {
         tv.setOnKeyListener(null)
     }
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun section(text: String) {
+        val h = TextView(this)
+        h.text = text
+        h.textSize = 14f
+        h.setTextColor(0xFF4FA3FF.toInt())
+        h.setPadding(dp(16), dp(14), 0, dp(4))
+        menu.addView(h)
+    }
+
+    private fun cycle(cur: Int, d: Int, n: Int) = ((cur + d) % n + n) % n
+
+    private fun refit() {
+        if (!srtMode && rawCues.isNotEmpty()) setCues(rawCues, keepIdx = true) else showCue(curIdx)
+    }
 
     private fun buildMenu() {
         menu.removeAllViews()
         val head = TextView(this)
-        head.text = "Ajustes  ·  ← → mudam o valor"
-        head.textSize = 16f
+        head.text = "⚙ Opções   ·   ← → mudam o valor   ·   Voltar fecha"
+        head.textSize = 15f
         head.setTextColor(0xFF9AA4B2.toInt())
-        head.setPadding(dp(16), 0, 0, dp(12))
+        head.setPadding(dp(16), 0, 0, dp(6))
         menu.addView(head)
 
         row({ "Tradução: ${Store.tradMode.label}" }) { d ->
             val v = TradMode.values()
-            Store.tradMode = v[(Store.tradMode.ordinal + d + v.size) % v.size]
+            Store.tradMode = v[cycle(Store.tradMode.ordinal, d, v.size)]
             if (Store.tradMode != TradMode.VISIVEL) Store.hiddenMode = Store.tradMode
             revealed = false; refreshTranslation()
         }
         row({ "Borrão da tradução: " + "●".repeat(Store.blurLevel) + "○".repeat(4 - Store.blurLevel) }) { d ->
-            Store.blurLevel = (Store.blurLevel + d).let { if (it > 4) 1 else if (it < 1) 4 else it }
+            Store.blurLevel = cycle(Store.blurLevel - 1, d, 4) + 1
             refreshTranslation()
         }
-        row({ "Tamanho da legenda: ${(Store.fontScale * 100).toInt()}%" }) { d ->
-            Store.fontScale = (Math.round(Store.fontScale * 10) + d).coerceIn(5, 15) / 10f
-            applyFont()
+
+        section("APARÊNCIA")
+        row({ "Cor da legenda: ${Store.SUB_COLORS[Store.subColor.coerceIn(0, Store.SUB_COLORS.size - 1)].label}" }) { d ->
+            Store.subColor = cycle(Store.subColor, d, Store.SUB_COLORS.size); applyStyle()
         }
+        row({ "Cor da tradução: ${Store.TR_COLORS[Store.trColor.coerceIn(0, Store.TR_COLORS.size - 1)].label}" }) { d ->
+            Store.trColor = cycle(Store.trColor, d, Store.TR_COLORS.size); applyStyle()
+        }
+        row({ "Fundo: ${Store.BG_STYLES[Store.bgStyle.coerceIn(0, Store.BG_STYLES.size - 1)].label}" }) { d ->
+            Store.bgStyle = cycle(Store.bgStyle, d, Store.BG_STYLES.size); applyStyle()
+        }
+        row({ "Alinhamento: " + if (Store.align == 0) "Justificado" else "Centralizado" }) { _ ->
+            Store.align = 1 - Store.align; applyStyle(); showCue(curIdx)
+        }
+        row({ "Tamanho da legenda: ${Math.round(Store.fontScale * 100)}%" }) { d ->
+            Store.fontScale = (Math.round(Store.fontScale * 10) + d).coerceIn(5, 15) / 10f
+            refit()
+        }
+
+        section("REPRODUÇÃO")
         row({ "Sincronia: " + when {
             offset > 0.01f -> "legenda %.2f s depois".format(offset)
             offset < -0.01f -> "legenda %.2f s antes".format(-offset)
             else -> "normal" } }) { d ->
-            offset = ((offset * 4).toInt() + d) / 4f
+            offset = (Math.round(offset * 10) + d) / 10f
             Store.setOffset(cacheKey, offset)
             curIdx = -2
         }
         row({ "Velocidade: ${Store.speed}x" }) { d ->
             val speeds = listOf(0.5f, 0.75f, 0.85f, 1f, 1.25f, 1.5f)
             val i = speeds.indexOfFirst { kotlin.math.abs(it - Store.speed) < 0.01f }.let { if (it < 0) 3 else it }
-            Store.speed = speeds[(i + d + speeds.size) % speeds.size]
+            Store.speed = speeds[cycle(i, d, speeds.size)]
             engine?.setSpeed(Store.speed)
         }
         row({ "Pausar no fim de cada fala: " + if (Store.autoPause) "Sim" else "Não" }) { _ ->
             Store.autoPause = !Store.autoPause
             autoPausedIdx = curIdx
         }
+
+        section("LEGENDA")
         if (kind == "yt") {
             val fav = Store.isFavVideo(id)
             action(if (fav) "★ Tirar dos vídeos favoritos" else "☆ Salvar nos vídeos favoritos") {
@@ -531,27 +740,25 @@ class PlayerActivity : Activity(), EngineListener {
                 status(if (on) "Vídeo salvo nos favoritos" else "Vídeo removido dos favoritos", 2500)
             }
             action("↻ Buscar a legenda de novo") { loadYouTubeCaptions(true) }
-        } else if (filePath != null) {
+        } else if (filePath != null && !hasSidecar) {
             if (whisperJob != null) action("■ Parar a geração da legenda") { whisperJob?.cancel(); status("Geração parada", 3000) }
             else action("✨ Gerar legenda com IA (Groq)") { startWhisper(auto = false) }
         }
-        action("✕ Fechar menu") { }
+        action("✕ Fechar") { }
     }
 
     // ---------------------------------------------------------------- EngineListener
     override fun onReady() {
-        showInfo()
-        // dica nas primeiras vezes: onde fica o ajuste do tamanho da letra
+        ready = true
         if (Store.hintCount < 6) {
             Store.hintCount = Store.hintCount + 1
-            if (now() > statusUntil) status("Dica: ↓ liga/desliga a tradução · ↑ abre o menu (tamanho da letra…)", 6000)
+            if (now() > statusUntil) status("← → falas  ·  ↑ repete  ·  ↓ tradução  ·  OK pausa (⚙ opções)", 7000)
         }
     }
 
     override fun onEnded() {
         ended = true
         saveProgress(finished = true)
-        status("Fim do vídeo — OK para ver de novo, voltar para sair", 600000)
     }
 
     override fun onError(msg: String) { status("⚠️ $msg", 600000) }

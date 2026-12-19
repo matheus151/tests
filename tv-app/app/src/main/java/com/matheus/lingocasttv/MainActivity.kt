@@ -83,6 +83,8 @@ class MainActivity : Activity() {
         }
 
         setupUpdater()
+        // versão instalada, ao lado do nome
+        findViewById<TextView>(R.id.appTitle).text = "LingoCast TV  v" + Updater.currentVersion(this)
         if (Keys.youtube.isEmpty()) status.text = "⚠️ Este APK está sem a chave do YouTube: a busca não vai funcionar."
         switchTo(if (Store.history().isNotEmpty()) Mode.HISTORY else Mode.VIDEOS)
         handleIntent(intent)
@@ -173,7 +175,7 @@ class MainActivity : Activity() {
                     Updater.install(this@MainActivity, apk)
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e
                 } catch (e: Exception) {
-                    btn.text = "⬇ Atualizar app"
+                    btn.text = "⬇ Atualizar"
                     Toast.makeText(this@MainActivity, "Não consegui baixar a atualização: ${e.message}", Toast.LENGTH_LONG).show()
                 } finally { updating = false }
             }
@@ -186,9 +188,19 @@ class MainActivity : Activity() {
         scope.launch {
             val info = try { withContext(Dispatchers.IO) { Updater.check(this@MainActivity) } } catch (_: Exception) { null }
             if (info != null && !updating) {
+                val first = update?.versionCode != info.versionCode
                 update = info
                 btn.visibility = View.VISIBLE
-                btn.text = "⬇ Atualizar app"
+                btn.text = "⬇ Atualizar"
+                // aviso no meio da tela (uma vez por versão nova)
+                if (first && !isFinishing) {
+                    android.app.AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("Atualização disponível")
+                        .setMessage("Há uma versão nova do LingoCast TV (versão ${info.versionCode}). Instalar agora?")
+                        .setPositiveButton("Atualizar") { _, _ -> btn.performClick() }
+                        .setNegativeButton("Depois", null)
+                        .show()
+                }
             }
         }
     }

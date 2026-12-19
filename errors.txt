@@ -1,0 +1,6 @@
+15:FAILURE: Build failed with an exception.
+16-
+17:* What went wrong:
+18-A problem occurred configuring root project 'LingoCastTV'.
+19-> Could not resolve all artifacts for configuration ':classpath'.
+20-   > Could not resolve org.jetbrains.kotlin:kotlin-reflect:1.9.24.

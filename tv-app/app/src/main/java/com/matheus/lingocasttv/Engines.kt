@@ -45,6 +45,8 @@ interface Engine {
     fun seek(t: Double)
     fun setSpeed(s: Float)
     fun release()
+    /** Durante o "segurar ←/→": pulos aproximados (mais rápidos) */
+    fun setScrubbing(on: Boolean) {}
 }
 
 /** Vídeo do pendrive: player nativo (Media3/ExoPlayer), leve e com aceleração de hardware. */
@@ -122,6 +124,9 @@ class LocalEngine(
     override fun seek(t: Double) { exo.seekTo((t.coerceAtLeast(0.0) * 1000).toLong()) }
     override fun setSpeed(s: Float) { exo.setPlaybackSpeed(s) }
     override fun release() { exo.release() }
+    override fun setScrubbing(on: Boolean) {
+        exo.setSeekParameters(if (on) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
+    }
 }
 
 /**

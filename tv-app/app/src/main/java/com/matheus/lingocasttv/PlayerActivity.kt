@@ -39,7 +39,7 @@ import kotlin.math.ceil
  *  ↑  repete a fala atual desde o início
  *  ↓  liga / desliga a tradução sempre visível (segurar ↓ revela só a fala atual)
  *  OK  pausa / continua. Pausado aparece a barra com ⚙ (opções)
- *  segurar ← / →  volta / avança 10 s
+ *  segurar ← / → por 2 s  volta / avança o vídeo direto, cada vez mais rápido
  *  Voltar: fecha as opções; fora delas, sai do vídeo
  */
 class PlayerActivity : Activity(), EngineListener {
@@ -99,6 +99,14 @@ class PlayerActivity : Activity(), EngineListener {
     // navegação rápida: a fala escolhida aparece na hora, antes do vídeo terminar de pular
     private var navIdx = -1
     private var navUntil = 0L
+
+    // segurar ← / →
+    private var holdKey = 0
+    private var holdStart = 0L
+    private var lastHoldEvent = 0L
+    private var scrubbing = false
+    private var scrubTarget = 0.0
+    private var lastScrubSeek = 0L
 
     private var userPaused = false
     private var downHeld = false
@@ -358,7 +366,7 @@ class PlayerActivity : Activity(), EngineListener {
             } else idx = navIdx
         }
         // pausa automática no fim de cada fala
-        if (Store.autoPause && playing && curIdx >= 0 && autoPausedIdx != curIdx && navUntil == 0L) {
+        if (Store.autoPause && playing && !scrubbing && curIdx >= 0 && autoPausedIdx != curIdx && navUntil == 0L) {
             val c = cues.getOrNull(curIdx)
             if (c != null && t >= c.end - 0.05 && t < c.end + 0.6) {
                 autoPausedIdx = curIdx
@@ -538,6 +546,55 @@ class PlayerActivity : Activity(), EngineListener {
         refreshTranslation()
     }
 
+    // ---------------------------------------------------------------- segurar ← / →
+    /**
+     * Toque: fala anterior / próxima. Segurando por mais de 2 s: o vídeo corre
+     * direto (15x, depois 30x, depois 60x) até soltar. Funciona mesmo em
+     * controles que repetem o toque sem avisar que é repetição.
+     */
+    private fun holdKeyDown(code: Int) {
+        val e = engine ?: return
+        val fwd = code == KeyEvent.KEYCODE_DPAD_RIGHT
+        val t = now()
+        if (holdKey != code || t - lastHoldEvent > 700) {       // toque novo
+            if (scrubbing) endHold()
+            holdKey = code; holdStart = t; lastHoldEvent = t
+            if (fwd) nextCue() else prevCue()
+            return
+        }
+        val dt = (t - lastHoldEvent) / 1000.0
+        lastHoldEvent = t
+        val held = t - holdStart
+        if (held < 2000) return                                 // ainda não passou 2 s
+        if (!scrubbing) {
+            scrubbing = true
+            scrubTarget = e.position()
+            navUntil = 0
+            e.setScrubbing(true)
+            if (!e.isPlaying) e.play()
+        }
+        val speed = when { held < 4500 -> 15.0; held < 8000 -> 30.0; else -> 60.0 }
+        scrubTarget = (scrubTarget + (if (fwd) 1 else -1) * speed * dt).coerceAtLeast(0.0)
+        val d = e.duration()
+        if (d > 0) scrubTarget = scrubTarget.coerceAtMost(d - 1)
+        status((if (fwd) "⏩ " else "⏪ ") + Subs.fmtTime(scrubTarget) + "   (${speed.toInt()}x)", 1200)
+        if (t - lastScrubSeek > 300) { lastScrubSeek = t; e.seek(scrubTarget) }
+    }
+
+    private fun endHold() {
+        val e = engine
+        if (scrubbing && e != null) {
+            e.seek(scrubTarget)
+            e.setScrubbing(false)
+            curIdx = -2
+            navUntil = 0
+            status("▶ " + Subs.fmtTime(scrubTarget), 1200)
+            play()
+        }
+        scrubbing = false
+        holdKey = 0
+    }
+
     // ---------------------------------------------------------------- barra de pausa
     private fun showBar() {
         if (bar.visibility == View.VISIBLE) return
@@ -569,6 +626,9 @@ class PlayerActivity : Activity(), EngineListener {
         if (ev.action == KeyEvent.ACTION_UP) {
             return when {
                 isBack -> { finishPlayer(); true }
+                (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) && holdKey != 0 -> {
+                    endHold(); true
+                }
                 code == KeyEvent.KEYCODE_DPAD_DOWN -> { if (!downHeld) toggleAlwaysVisible(); downHeld = false; true }
                 else -> super.dispatchKeyEvent(ev)
             }
@@ -584,11 +644,7 @@ class PlayerActivity : Activity(), EngineListener {
             }
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (barOn) return super.dispatchKeyEvent(ev)       // pausado: anda entre os botões
-                val fwd = code == KeyEvent.KEYCODE_DPAD_RIGHT
-                if (ev.repeatCount == 0) { if (fwd) nextCue() else prevCue() }
-                else if (ev.repeatCount % 3 == 0 && e != null) {
-                    e.seek(e.position() + if (fwd) 10 else -10); navUntil = 0; curIdx = -2
-                }
+                holdKeyDown(code)
                 return true
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {

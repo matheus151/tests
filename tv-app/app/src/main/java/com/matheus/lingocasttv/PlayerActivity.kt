@@ -22,6 +22,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.content.Intent
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +63,18 @@ class PlayerActivity : Activity(), EngineListener {
     private lateinit var barProgress: ProgressBar
     private lateinit var btnPlay: TextView
     private lateinit var btnGear: TextView
+
+    private lateinit var endScreen: LinearLayout
+    private lateinit var endGrid: RecyclerView
+    private lateinit var endStatus: TextView
+    private lateinit var endChannel: TextView
+    private val endAdapter = GridAdapter({ item -> playNext(item) }, {})
+
+    // canal do vídeo do YouTube (para "Ir para o canal")
+    private var channelId = ""
+    private var channelTitle = ""
+    private var related: List<Item>? = null
+    private var relatedJob: Job? = null
 
     private var engine: Engine? = null
     private var translator: Translator? = null
@@ -137,6 +152,17 @@ class PlayerActivity : Activity(), EngineListener {
         findViewById<View>(R.id.btnNext).setOnClickListener { nextCue() }
         btnPlay.setOnClickListener { play() }
         btnGear.setOnClickListener { openMenu() }
+        endScreen = findViewById(R.id.endScreen)
+        endGrid = findViewById(R.id.endGrid)
+        endStatus = findViewById(R.id.endStatus)
+        endChannel = findViewById(R.id.endChannel)
+        endGrid.layoutManager = GridLayoutManager(this, 4)
+        endGrid.adapter = endAdapter
+        endGrid.itemAnimator = null
+        endChannel.setOnClickListener { openChannel() }
+        findViewById<View>(R.id.endReplay).setOnClickListener {
+            hideEndScreen(); ended = false; engine?.seek(0.0); play()
+        }
 
         val it = intent
         kind = it.getStringExtra("kind") ?: ""
@@ -144,6 +170,8 @@ class PlayerActivity : Activity(), EngineListener {
         title = it.getStringExtra("title") ?: ""
         thumb = it.getStringExtra("thumb") ?: ""
         subLine = it.getStringExtra("sub") ?: ""
+        channelId = it.getStringExtra("channelId") ?: ""
+        channelTitle = if (channelId.isNotEmpty()) subLine else ""
 
         // Aberto por "Abrir com" de outro app
         if (kind.isEmpty() && it.data != null) {
@@ -188,6 +216,61 @@ class PlayerActivity : Activity(), EngineListener {
         engine = YouTubeEngine(this, id, resumeAt(), this).also { it.attach(box) }
         engine?.setSpeed(Store.speed)
         loadYouTubeCaptions(false)
+        // canal do vídeo (para "Ir para o canal")
+        scope.launch {
+            try {
+                val vi = withContext(Dispatchers.IO) { YouTube.videoInfo(id) } ?: return@launch
+                channelId = vi.channelId; channelTitle = vi.channelTitle
+                if (subLine.isEmpty()) subLine = vi.channelTitle
+                if (title.isEmpty() || title == "Vídeo do YouTube") { title = vi.title; barTitle.text = title }
+            } catch (_: Exception) { }
+        }
+    }
+
+    // ---------------------------------------------------------------- fim do vídeo: recomendados
+    private fun loadRelated() {
+        if (related != null || relatedJob?.isActive == true) return
+        relatedJob = scope.launch {
+            val list = try { withContext(Dispatchers.IO) { YouTube.related(id, title, channelId) } } catch (_: Exception) { emptyList() }
+            related = list
+            if (endScreen.visibility == View.VISIBLE) fillEndScreen()
+        }
+    }
+
+    private fun showEndScreen() {
+        hideBar()
+        subPanel.visibility = View.GONE
+        endScreen.visibility = View.VISIBLE
+        endChannel.text = if (channelTitle.isNotEmpty()) "📺 $channelTitle" else "📺 Canal"
+        endChannel.visibility = if (channelId.isNotEmpty()) View.VISIBLE else View.GONE
+        if (related == null) { endStatus.text = "Carregando recomendados…"; loadRelated() }
+        fillEndScreen()
+    }
+
+    private fun fillEndScreen() {
+        val list = related ?: return
+        endAdapter.set(list)
+        endStatus.text = if (list.isEmpty()) "Não consegui carregar recomendados." else ""
+        endGrid.post { (endGrid.getChildAt(0) ?: findViewById<View>(R.id.endReplay))?.requestFocus() }
+    }
+
+    private fun hideEndScreen() { endScreen.visibility = View.GONE }
+
+    private fun playNext(item: Item) {
+        saveProgress(finished = ended)
+        startActivity(Intent(this, PlayerActivity::class.java)
+            .putExtra("kind", "yt").putExtra("id", item.id).putExtra("title", item.title)
+            .putExtra("thumb", item.thumb).putExtra("sub", item.sub.substringBefore(" • ")))
+        finish()
+    }
+
+    private fun openChannel() {
+        if (channelId.isEmpty()) { status("Ainda carregando o canal… tente de novo", 2500); return }
+        saveProgress()
+        startActivity(Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("openChannel", channelId).putExtra("channelTitle", channelTitle))
+        finish()
     }
 
     private fun loadYouTubeCaptions(force: Boolean) {
@@ -376,7 +459,10 @@ class PlayerActivity : Activity(), EngineListener {
         if (idx != curIdx) showCue(idx)
 
         // barra de pausa
-        if (!playing && (userPaused || ended) && bar.visibility != View.VISIBLE && menuScroll.visibility != View.VISIBLE) showBar()
+        if (!playing && (userPaused || ended) && bar.visibility != View.VISIBLE && menuScroll.visibility != View.VISIBLE &&
+            endScreen.visibility != View.VISIBLE) showBar()
+        // perto do fim: já deixa os recomendados prontos
+        if (kind == "yt" && related == null) { val d = e.duration(); if (d > 0 && d - pos < 60) loadRelated() }
         if (playing && bar.visibility == View.VISIBLE) hideBar()
         if (bar.visibility == View.VISIBLE) {
             val d = e.duration()
@@ -622,6 +708,17 @@ class PlayerActivity : Activity(), EngineListener {
             }
             return super.dispatchKeyEvent(ev)
         }
+        // Tela de recomendados: setas andam entre os vídeos; Voltar sai
+        if (endScreen.visibility == View.VISIBLE) {
+            if (isBack) {
+                if (ev.action == KeyEvent.ACTION_UP) {
+                    // aberto pelas opções no meio do vídeo: volta para o vídeo pausado
+                    if (ended) finishPlayer() else { hideEndScreen(); showBar() }
+                }
+                return true
+            }
+            return super.dispatchKeyEvent(ev)
+        }
         val barOn = bar.visibility == View.VISIBLE
         if (ev.action == KeyEvent.ACTION_UP) {
             return when {
@@ -808,6 +905,11 @@ class PlayerActivity : Activity(), EngineListener {
             autoPausedIdx = curIdx
         }
 
+        if (kind == "yt") {
+            section("VÍDEO")
+            action("📺 Ir para o canal" + if (channelTitle.isNotEmpty()) ": $channelTitle" else "") { openChannel() }
+            action("▤ Ver recomendados") { if (engine?.isPlaying == true) pause(); showEndScreen() }
+        }
         section("LEGENDA")
         if (kind == "yt") {
             val fav = Store.isFavVideo(id)
@@ -835,6 +937,7 @@ class PlayerActivity : Activity(), EngineListener {
     override fun onEnded() {
         ended = true
         saveProgress(finished = true)
+        if (kind == "yt") showEndScreen()
     }
 
     override fun onError(msg: String) { status("⚠️ $msg", 600000) }

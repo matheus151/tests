@@ -89,6 +89,59 @@ object YouTube {
         return Page(items, d.optString("nextPageToken", ""))
     }
 
+    class VideoInfo(val channelId: String, val channelTitle: String, val title: String)
+
+    /** Canal e título de um vídeo (1 unidade de cota). */
+    fun videoInfo(vid: String): VideoInfo? {
+        if (Keys.youtube.isEmpty()) return null
+        val d = apiGet("$API/videos?part=snippet&id=${Net.enc(vid)}&key=${Keys.youtube}")
+        val s = d.optJSONArray("items")?.optJSONObject(0)?.optJSONObject("snippet") ?: return null
+        return VideoInfo(s.optString("channelId"), Subs.decodeEntities(s.optString("channelTitle")),
+            Subs.decodeEntities(s.optString("title")))
+    }
+
+    /** Foto do canal (para os favoritos). */
+    fun channelThumb(cid: String): String = try {
+        val d = apiGet("$API/channels?part=snippet&id=${Net.enc(cid)}&key=${Keys.youtube}")
+        d.optJSONArray("items")?.optJSONObject(0)?.optJSONObject("snippet")?.let { thumbOf(it) } ?: ""
+    } catch (_: Exception) { "" }
+
+    /**
+     * Vídeos recomendados para o fim do vídeo: a lista "a seguir" do próprio
+     * YouTube (via servidores livres); se não vier, busca vídeos parecidos
+     * pelo título e completa com outros do mesmo canal.
+     */
+    fun related(vid: String, title: String, channelId: String): List<Item> {
+        val out = ArrayList<Item>()
+        val seen = hashSetOf(vid)
+        for (base in KNOWN_SERVERS) {
+            try {
+                val j = JSONObject(Net.get("$base/api/v1/videos/${Net.enc(vid)}?fields=recommendedVideos", timeoutMs = 9000))
+                val arr = j.optJSONArray("recommendedVideos") ?: continue
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.optString("videoId")
+                    val len = o.optInt("lengthSeconds", 0)
+                    if (id.isEmpty() || !seen.add(id) || (len in 1 until MIN_SECONDS)) continue
+                    out.add(Item(Item.Kind.VIDEO, id, Subs.decodeEntities(o.optString("title")),
+                        Subs.decodeEntities(o.optString("author")),
+                        "https://i.ytimg.com/vi/$id/mqdefault.jpg",
+                        if (len > 0) Subs.fmtTime(len.toDouble()) else ""))
+                }
+                if (out.size >= 6) return out.take(20)
+            } catch (_: Exception) { }
+        }
+        // reserva: API oficial
+        try {
+            val q = title.replace(Regex("[^\\p{L}\\p{N} ]"), " ").split(' ').filter { it.length > 2 }.take(6).joinToString(" ")
+            if (q.isNotBlank()) searchVideos(q).items.forEach { if (seen.add(it.id)) out.add(it) }
+        } catch (_: Exception) { }
+        if (out.size < 8 && channelId.isNotEmpty()) {
+            try { searchVideos("", "", channelId).items.forEach { if (seen.add(it.id)) out.add(it) } } catch (_: Exception) { }
+        }
+        return out.take(24)
+    }
+
     private fun thumbOf(s: JSONObject): String {
         val t = s.optJSONObject("thumbnails") ?: return ""
         return (t.optJSONObject("medium") ?: t.optJSONObject("high") ?: t.optJSONObject("default"))?.optString("url") ?: ""

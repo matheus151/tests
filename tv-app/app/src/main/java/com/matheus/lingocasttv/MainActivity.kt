@@ -85,6 +85,7 @@ class MainActivity : Activity() {
         setupUpdater()
         if (Keys.youtube.isEmpty()) status.text = "⚠️ Este APK está sem a chave do YouTube: a busca não vai funcionar."
         switchTo(if (Store.history().isNotEmpty()) Mode.HISTORY else Mode.VIDEOS)
+        handleIntent(intent)
     }
 
     private var lastUpdateCheck = 0L
@@ -98,6 +99,25 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** "Ir para o canal" vindo do player */
+    private fun handleIntent(i: Intent?) {
+        val cid = i?.getStringExtra("openChannel") ?: return
+        i.removeExtra("openChannel")
+        val name = i.getStringExtra("channelTitle") ?: "Canal"
+        mode = Mode.CHANNELS
+        open(Item(Item.Kind.CHANNEL, cid, name))
+        // foto do canal, para ficar bonito nos favoritos
+        scope.launch {
+            val th = withContext(Dispatchers.IO) { YouTube.channelThumb(cid) }
+            if (th.isNotEmpty() && channel?.id == cid) channel = channel?.copy(thumb = th)
+        }
+    }
 
     private fun switchTo(m: Mode) {
         mode = m

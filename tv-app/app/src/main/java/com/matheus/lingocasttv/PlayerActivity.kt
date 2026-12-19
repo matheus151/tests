@@ -152,6 +152,7 @@ class PlayerActivity : Activity(), EngineListener {
         findViewById<View>(R.id.btnNext).setOnClickListener { nextCue() }
         btnPlay.setOnClickListener { play() }
         btnGear.setOnClickListener { openMenu() }
+        findViewById<View>(R.id.btnRelated).setOnClickListener { showEndScreen() }
         endScreen = findViewById(R.id.endScreen)
         endGrid = findViewById(R.id.endGrid)
         endStatus = findViewById(R.id.endStatus)
@@ -181,6 +182,7 @@ class PlayerActivity : Activity(), EngineListener {
             title = File(id).nameWithoutExtension.ifEmpty { "Vídeo" }
         }
         barTitle.text = title
+        if (kind == "yt") findViewById<View>(R.id.btnRelated).visibility = View.VISIBLE
 
         if (kind == "yt") {
             cacheKey = "yt_$id"
@@ -238,11 +240,13 @@ class PlayerActivity : Activity(), EngineListener {
     }
 
     private fun showEndScreen() {
+        if (!ended && engine?.isPlaying == true) { userPaused = true; engine?.pause() }
         hideBar()
         subPanel.visibility = View.GONE
         endScreen.visibility = View.VISIBLE
         endChannel.text = if (channelTitle.isNotEmpty()) "📺 $channelTitle" else "📺 Canal"
         endChannel.visibility = if (channelId.isNotEmpty()) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.endTitle).text = if (ended) "A seguir" else "Recomendados  ·  Voltar retorna ao vídeo"
         if (related == null) { endStatus.text = "Carregando recomendados…"; loadRelated() }
         fillEndScreen()
     }

@@ -127,6 +127,7 @@
             <TextView android:id="@+id/btnPrev" style="@style/BarButton" android:text="⏮" />
             <TextView android:id="@+id/btnPlay" style="@style/BarButton" android:text="▶" />
             <TextView android:id="@+id/btnNext" style="@style/BarButton" android:text="⏭" />
+            <TextView android:id="@+id/btnRelated" style="@style/BarButton" android:text="▤" android:visibility="gone" />
             <TextView android:id="@+id/btnGear" style="@style/BarButton" android:text="⚙" />
         </LinearLayout>
     </LinearLayout>
